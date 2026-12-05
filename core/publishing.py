@@ -122,6 +122,22 @@ def delete_remote(delivery):
     )
 
 
+def run_pending():
+    """Navbatda qolib ketgan (server qayta ishga tushganda yo'qolgan) yuborishlarni bajaradi.
+
+    Xavfsiz: run() har bir yuborishni atomik ravishda SENDING holatiga o'tkazadi, shuning uchun
+    web jarayonidagi navbat bilan bir xil yuborish ikki marta bajarilmaydi.
+    """
+    pending = PostDelivery.objects.filter(
+        status=Status.QUEUED, post__is_published=True, post__published_at__lte=timezone.now()
+    ).order_by("post__published_at")
+    done = []
+    for delivery in pending:
+        run(delivery.post_id, delivery.platform)
+        done.append(delivery)
+    return done
+
+
 def run_scheduled():
     """Vaqti kelgan rejalashtirilgan yuborishlarni bajaradi (publish_scheduled buyrug'i)."""
     due = PostDelivery.objects.filter(

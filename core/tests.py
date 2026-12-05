@@ -176,6 +176,25 @@ class AdminFlowTests(TestCase):
         self.assertContains(response, "/connect/instagram/callback/")
 
 
+@override_settings(**TG)
+class PendingQueueTests(TestCase):
+    def test_queued_delivery_is_resent_after_restart(self):
+        post = Post.objects.create(title="Navbat testi", content="Matn")
+        PostDelivery.objects.create(post=post, platform="telegram", status=Status.QUEUED)
+        PostDelivery.objects.create(post=Post.objects.create(title="Yuborilgan"), platform="telegram",
+                                    status=Status.SENT, external_ids=[1])
+        fake = FakeTelegram()
+        with mock.patch("core.publishers.telegram.requests.post", side_effect=fake):
+            done = publishing.run_pending()
+        self.assertEqual(len(done), 1)
+        self.assertEqual(PostDelivery.objects.get(post=post).status, Status.SENT)
+        self.assertEqual(len(fake.calls), 1)  # faqat navbatdagisi yuborildi
+
+        with mock.patch("core.publishers.telegram.requests.post", side_effect=fake):
+            self.assertEqual(publishing.run_pending(), [])  # ikkinchi marta hech narsa yubormaydi
+        self.assertEqual(len(fake.calls), 1)
+
+
 class FakeHTTP:
     """requests.request o'rnini bosuvchi: (method, url-qismi) bo'yicha javob qaytaradi."""
 
@@ -360,6 +379,15 @@ class StatsSyncTests(TestCase):
         with self.assertRaisesMessage(stats_sync.StatsError, "COMPOSIO_API_KEY"):
             stats_sync.build_request()
 
+    def test_fresh_telegram_does_not_block_daily_sync(self):
+        from core import stats_sync
+        from core.stats_models import StatSnapshot
+
+        StatSnapshot.objects.create(platform="telegram", metric="subscribers", value=5)
+        self.assertTrue(stats_sync.is_stale(20))  # Instagram/YouTube hali yangilanmagan
+        StatSnapshot.objects.create(platform="instagram", metric="followers", value=5)
+        self.assertFalse(stats_sync.is_stale(20))
+
     def test_sync_stats_command_skips_when_fresh(self):
         from django.core.management import call_command
         from io import StringIO
@@ -471,6 +499,180 @@ class TextTests(TestCase):
     def test_linkedin_text_limit(self):
         text = linkedin.build_commentary(Post(title="T", content="so'z " * 2000), "https://misol.uz/blog/t/")
         self.assertLessEqual(len(text), linkedin.TEXT_LIMIT + 200)  # escape belgilari hisobga olinmaydi
+
+
+class FakeBot:
+    """Telegram Bot API o'rnini bosadi: metod nomiga qarab javob beradi."""
+
+    def __init__(self):
+        self.sent, self.links, self.methods = [], 0, []
+
+    def __call__(self, url, data=None, files=None, timeout=None):
+        method = url.rsplit("/", 1)[1]
+        self.methods.append(method)
+        if method == "getMe":
+            return FakeResponse({"username": "testbot"})
+        if method == "createChatInviteLink":
+            self.links += 1
+            return FakeResponse({"invite_link": f"https://t.me/+link{self.links}"})
+        if method == "sendMessage":
+            self.sent.append(data)
+            return FakeResponse({"message_id": 1})
+        return FakeResponse(True)
+
+
+@override_settings(TELEGRAM_BOT_TOKEN="1:T", TELEGRAM_CHANNEL_ID="@kanal", TELEGRAM_WEBHOOK_SECRET="hook-secret")
+class ContestBotTests(TestCase):
+    def setUp(self):
+        from core import telegram_contest
+        from core.contest_models import Contest
+
+        telegram_contest._username_cache.clear()
+        self.bot = FakeBot()
+        self.contest = Contest.objects.create(name="Test konkurs", is_active=True, description="Maqsad matni")
+        self.patch = mock.patch("core.publishers.telegram.requests.post", side_effect=self.bot)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def update(self, payload, secret="hook-secret"):
+        return self.client.post("/telegram/webhook/", data=json.dumps(payload), content_type="application/json",
+                                HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN=secret)
+
+    def text(self, uid, text):
+        return {"update_id": 1, "message": {"message_id": 1, "chat": {"id": uid, "type": "private"},
+                                            "from": {"id": uid, "first_name": "U", "username": f"u{uid}"},
+                                            "text": text}}
+
+    def contact(self, uid, phone):
+        return {"update_id": 1, "message": {"message_id": 2, "chat": {"id": uid, "type": "private"},
+                                            "from": {"id": uid, "first_name": "U"},
+                                            "contact": {"phone_number": phone, "user_id": uid}}}
+
+    def click(self, uid, data):
+        return {"update_id": 1, "callback_query": {"id": "cb", "from": {"id": uid},
+                                                   "message": {"chat": {"id": uid, "type": "private"}},
+                                                   "data": data}}
+
+    def register(self, uid, first, last, phone):
+        self.update(self.text(uid, "/start"))
+        self.update(self.click(uid, "consent:yes"))
+        self.update(self.text(uid, f"{first} {last}"))
+        self.update(self.contact(uid, phone))
+
+    def join(self, referrer_link, new_uid, first="Vali", last="Valiyev"):
+        return self.update({"update_id": 2, "chat_member": {
+            "chat": {"id": -1001, "type": "channel"}, "from": {"id": 999},
+            "old_chat_member": {"status": "left", "user": {"id": new_uid}},
+            "new_chat_member": {"status": "member", "user": {"id": new_uid, "first_name": first, "last_name": last}},
+            "invite_link": {"invite_link": referrer_link},
+        }})
+
+    def test_registration_collects_name_phone_and_gives_links(self):
+        from core.contest_models import Participant
+
+        self.update(self.text(1, "/start"))
+        self.update(self.click(1, "consent:yes"))
+        self.update(self.text(1, "Azizbek"))  # bitta so'z — qabul qilinmaydi
+        self.assertEqual(Participant.objects.get().state, Participant.State.NAME)
+        self.update(self.text(1, "Azizbek Karimov"))
+        self.update(self.text(1, "salom"))  # telefon tugmasisiz
+        self.update(self.contact(1, "+998 90 123 45 67"))
+        p = Participant.objects.get()
+        self.assertEqual((p.first_name, p.last_name, p.phone), ("Azizbek", "Karimov", "+998901234567"))
+        self.assertEqual(p.state, Participant.State.DONE)
+        last = self.bot.sent[-1]["text"]
+        self.assertIn("https://t.me/+link1", last)
+        self.assertIn(f"https://t.me/testbot?start=r_{p.pk}", last)
+
+    def test_referral_is_counted_and_owner_is_notified(self):
+        from core.contest_models import Participant, Referral
+
+        self.register(1, "Azizbek", "Karimov", "+998901111111")
+        owner = Participant.objects.get(telegram_id=1)
+        self.update(self.text(2, f"/start r_{owner.pk}"))
+        self.assertEqual(Participant.objects.get(telegram_id=2).referred_by, owner)
+        self.update(self.click(2, "consent:yes"))
+        self.update(self.text(2, "Vali Valiyev"))
+        self.update(self.contact(2, "+998902222222"))
+        self.assertIn("https://t.me/+link1", self.bot.sent[-1]["text"])  # do'st eganing kanal havolasi bilan kiradi
+
+        self.bot.sent.clear()
+        self.assertEqual(self.join("https://t.me/+link1", 2).status_code, 200)
+        self.assertEqual(Referral.objects.filter(referrer=owner, is_active=True).count(), 1)
+        notice = self.bot.sent[-1]
+        self.assertEqual(notice["chat_id"], 1)
+        self.assertIn("Vali Valiyev", notice["text"])
+        self.assertIn("1 ta odam", notice["text"])
+
+        # takroriy qo'shilish sanalmaydi va xabar yuborilmaydi
+        self.bot.sent.clear()
+        self.join("https://t.me/+link1", 2)
+        self.assertEqual(Referral.objects.count(), 1)
+        self.assertEqual(self.bot.sent, [])
+
+        # chiqib ketish hisobni kamaytiradi
+        self.update({"update_id": 3, "chat_member": {
+            "chat": {"id": -1001, "type": "channel"}, "from": {"id": 999},
+            "old_chat_member": {"status": "member", "user": {"id": 2}},
+            "new_chat_member": {"status": "left", "user": {"id": 2}},
+            "invite_link": {"invite_link": "https://t.me/+link1"},
+        }})
+        self.assertFalse(Referral.objects.get().is_active)
+
+    def test_self_invite_and_foreign_links_are_ignored(self):
+        from core.contest_models import Referral
+
+        self.register(1, "Azizbek", "Karimov", "+998901111111")
+        self.join("https://t.me/+link1", 1)  # o'zini o'zi taklif qilish
+        self.join("https://t.me/+oddiy", 5)  # bizning havolamiz emas
+        self.assertFalse(Referral.objects.exists())
+
+    def test_new_active_contest_replaces_old(self):
+        from core.contest_models import Contest
+
+        new = Contest.objects.create(name="Yangi", is_active=True)
+        self.contest.refresh_from_db()
+        self.assertFalse(self.contest.is_active)
+        self.assertEqual(Contest.active(), new)
+
+    def test_webhook_rejects_wrong_secret(self):
+        self.assertEqual(self.update(self.text(1, "/start"), secret="wrong").status_code, 403)
+        self.assertEqual(self.bot.sent, [])
+
+    @override_settings(TELEGRAM_WEBHOOK_SECRET="")
+    def test_webhook_disabled_without_secret(self):
+        self.assertEqual(self.client.post("/telegram/webhook/", data="{}", content_type="application/json").status_code, 404)
+
+
+class AdminContestPagesTests(TestCase):
+    def setUp(self):
+        from core.contest_models import Contest, Participant, Referral
+
+        self.admin = get_user_model().objects.create_superuser("boss2", "b2@example.com", "x-pass-123")
+        self.client.force_login(self.admin)
+        self.contest = Contest.objects.create(name="Admin konkurs", is_active=True)
+        owner = Participant.objects.create(contest=self.contest, telegram_id=1, first_name="Azizbek",
+                                           last_name="Karimov", phone="+998901111111", state="done")
+        for i in range(3):
+            Referral.objects.create(contest=self.contest, referrer=owner, joined_telegram_id=100 + i,
+                                    joined_name=f"Do'st {i}")
+
+    def test_sidebar_groups_render(self):
+        response = self.client.get(reverse("admin:index"))
+        self.assertContains(response, "Telegram konkurs")
+        self.assertContains(response, 'data-section="contest"')
+        self.assertContains(response, "Tarqatish va statistika")
+
+    def test_contest_leaderboard_and_counts(self):
+        response = self.client.get(reverse("admin:core_contest_change", args=[self.contest.pk]))
+        self.assertContains(response, "Azizbek Karimov")
+        self.assertContains(response, "<b>3</b>")
+        response = self.client.get(reverse("admin:core_participant_changelist"))
+        self.assertContains(response, "Azizbek")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(reverse("admin:core_referral_changelist")).status_code, 200)
 
 
 class PageTests(TestCase):

@@ -165,6 +165,8 @@ TELEGRAM_CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
 TELEGRAM_API_BASE = os.getenv("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
 # Rasmiy Bot API orqali bot 50 MB gacha fayl yubora oladi. O'z Bot API serveringiz bo'lsa — 2000 gacha.
 TELEGRAM_MAX_UPLOAD_MB = int(os.getenv("TELEGRAM_MAX_UPLOAD_MB", "50"))
+# Bot webhook'ini himoyalash uchun maxfiy satr (bo'sh bo'lsa, webhook o'chiq turadi)
+TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
 
 # Video o'lchamlarini aniqlash uchun (ixtiyoriy). Topilmasa — video baribir ishlaydi.
 FFPROBE_PATH = os.getenv("FFPROBE_PATH") or shutil.which("ffprobe")

@@ -282,16 +282,42 @@ body.ds-shell #container {
 }
 .ds-rail__logo img { width: 100%; height: 100%; object-fit: cover; }
 .ds-rail__nav { flex: 1 0 auto; display: flex; flex-direction: column; gap: 2px; }
+.ds-rail__section { margin-top: 8px; }
+.ds-rail__section > summary { list-style: none; }
+.ds-rail__section > summary::-webkit-details-marker { display: none; }
 .ds-rail__group {
-  margin: 14px 12px 4px;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 4px 4px;
+  padding: 6px 8px;
+  border-radius: var(--ds-r-sm);
   font-size: .68rem;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.4;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--ds-frame-muted);
+  cursor: pointer;
+  user-select: none;
+  transition: background .15s, color .15s;
 }
+.ds-rail__group:hover { background: var(--ds-frame-hover); color: var(--ds-frame-fg); }
+.ds-rail__group i { font-size: .9rem; }
+.ds-rail__group span { flex: 1; min-width: 0; }
+.ds-rail__group::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform .2s;
+}
+.ds-rail__section:not([open]) > .ds-rail__group::after { transform: rotate(-45deg); }
+.ds-rail__section:not([open]) > .ds-rail__item { display: none; }
+.ds-rail__icon { flex: none; font-size: .95rem; opacity: .85; }
+.ds-rail__item > .ds-rail__label { flex: 1; min-width: 0; }
 .ds-rail__item {
   position: relative;
   display: flex;
@@ -1600,7 +1626,9 @@ body.login .password-reset-link { margin: 12px 0 0; text-align: center; }
   }
   .ds-rail__logo { width: 38px; height: 38px; margin: 0; border-radius: var(--ds-r-md); }
   .ds-rail__nav { flex: none; flex-direction: row; gap: 4px; }
-  .ds-rail__group { display: none; }
+  .ds-rail__section { display: contents; }
+  .ds-rail__section > .ds-rail__group { display: none; }
+  .ds-rail__section .ds-rail__item { display: flex !important; }
   .ds-rail__item { width: auto; white-space: nowrap; padding: 9px 12px; }
   .ds-rail__item.is-active::before { display: none; }
   .ds-rail__foot { flex-direction: row; border: 0; padding: 0; }

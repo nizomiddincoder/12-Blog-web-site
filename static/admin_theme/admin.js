@@ -62,3 +62,27 @@
     enhance();
   }
 })();
+
+/* Yon menyu: guruhlar yopiq/ochiq holati eslab qolinadi (faol guruh doim ochiq turadi) */
+(function () {
+  "use strict";
+  var KEY = "ds-nav-closed";
+
+  function read() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
+  }
+  function write(state) {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* xotira yopiq bo'lsa — e'tibor bermaymiz */ }
+  }
+
+  var closed = read();
+  document.querySelectorAll(".ds-rail__section").forEach(function (section) {
+    var key = section.dataset.section;
+    if (!section.hasAttribute("data-active") && closed[key]) section.removeAttribute("open");
+    section.addEventListener("toggle", function () {
+      var state = read();
+      if (section.open) delete state[key]; else state[key] = 1;
+      write(state);
+    });
+  });
+})();

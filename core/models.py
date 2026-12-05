@@ -361,6 +361,7 @@ class PostQuerySet(models.QuerySet):
 
 
 from .stats_models import PostStat, StatSnapshot  # noqa: E402,F401  (migratsiya va admin uchun)
+from .contest_models import Contest, Participant, Referral  # noqa: E402,F401  (Telegram konkursi)
 
 
 class Platform(models.TextChoices):

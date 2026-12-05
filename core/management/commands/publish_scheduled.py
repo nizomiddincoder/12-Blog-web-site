@@ -58,6 +58,8 @@ class Command(BaseCommand):
     def run_once(self):
         for delivery in publishing.run_scheduled():
             self.stdout.write(f"Yuborildi: {delivery.post} → {delivery.get_platform_display()}")
+        for delivery in publishing.run_pending():
+            self.stdout.write(f"Navbatdan yuborildi: {delivery.post} → {delivery.get_platform_display()}")
         maybe_sync_stats()
 
     def handle(self, *args, **options):

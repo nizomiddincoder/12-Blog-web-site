@@ -157,10 +157,19 @@ def sync_telegram():
     return 1
 
 
+COMPOSIO_PLATFORMS = ("instagram", "youtube")
+
+
 def is_stale(hours=20, platform=None):
-    """Oxirgi yangilanish shu vaqtdan eski bo'lsa True."""
+    """Oxirgi yangilanish shu vaqtdan eski bo'lsa True.
+
+    platform berilmasa, faqat Composio orqali yangilanadigan platformalar hisobga olinadi —
+    Telegram'ning yangi yozuvi kunlik Instagram/YouTube yangilanishini bloklamasligi kerak.
+    """
     qs = StatSnapshot.objects.all()
     if platform:
         qs = qs.filter(platform=platform)
+    else:
+        qs = qs.filter(platform__in=COMPOSIO_PLATFORMS)
     last = qs.order_by("-fetched_at").first()
     return not last or last.fetched_at < timezone.now() - timedelta(hours=hours)

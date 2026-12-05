@@ -1,0 +1,278 @@
+"""Telegram bot: konkurs ishtirokchilarini ro'yxatdan o'tkazish va referallarni sanash.
+
+Oqim:
+  /start [r_<id>] → maqsad matni + rozilik → ism-familiya → telefon (tugma orqali)
+  → kanal havolasi + shaxsiy referal havolasi.
+  Do'st kanalga qo'shilsa (chat_member), havola egasiga xabar boradi.
+
+Bot webhook orqali ishlaydi: POST /telegram/webhook/ (sarlavhada maxfiy kalit).
+Webhook'ni o'rnatish: python manage.py telegram_webhook
+"""
+import json
+import logging
+import re
+
+from django.conf import settings
+from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseNotFound
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+
+from .contest_models import Contest, Participant, Referral
+from .publishers.base import PublishError
+from .publishers.telegram import call
+
+log = logging.getLogger("core.contest")
+
+_username_cache = {}
+JOINED = ("member", "administrator", "creator")
+LEFT = ("left", "kicked")
+NAME_RE = re.compile(r"\s+")
+
+CONSENT_KB = {"inline_keyboard": [[
+    {"text": "✅ Roziman", "callback_data": "consent:yes"},
+    {"text": "❌ Yo'q", "callback_data": "consent:no"},
+]]}
+PHONE_KB = {"keyboard": [[{"text": "📱 Telefonni yuborish", "request_contact": True}]],
+            "resize_keyboard": True, "one_time_keyboard": True}
+REMOVE_KB = {"remove_keyboard": True}
+
+
+# --------------------------------------------------------------------------- #
+#  Telegram yordamchilari
+# --------------------------------------------------------------------------- #
+def bot_username():
+    if "name" not in _username_cache:
+        _username_cache["name"] = call("getMe").get("username", "")
+    return _username_cache["name"]
+
+
+def send(chat_id, text, markup=None):
+    data = {"chat_id": chat_id, "text": text}
+    if markup is not None:
+        data["reply_markup"] = json.dumps(markup)
+    try:
+        return call("sendMessage", data=data)
+    except PublishError as exc:  # foydalanuvchi botni bloklagan bo'lishi mumkin — webhook buzilmasin
+        log.warning("Xabar yuborilmadi (%s): %s", chat_id, exc)
+        return None
+
+
+def answer_callback(callback_id):
+    try:
+        call("answerCallbackQuery", data={"callback_query_id": callback_id})
+    except PublishError as exc:
+        log.warning("answerCallbackQuery: %s", exc)
+
+
+def invite_link_for(participant):
+    """Ishtirokchining shaxsiy kanal taklif havolasi (bir marta yaratiladi, keyin qayta ishlatiladi)."""
+    if participant.invite_link:
+        return participant.invite_link
+    result = call("createChatInviteLink", data={
+        "chat_id": participant.contest.chat,
+        "name": f"p{participant.pk}"[:32],
+        "creates_join_request": "false",
+    })
+    participant.invite_link = result["invite_link"]
+    participant.save(update_fields=["invite_link"])
+    return participant.invite_link
+
+
+def normalize_phone(raw):
+    digits = re.sub(r"\D", "", raw or "")
+    return f"+{digits}" if digits else ""
+
+
+def valid_name(text):
+    parts = [p for p in NAME_RE.split((text or "").strip()) if p]
+    if len(parts) < 2 or any(len(p) > 60 for p in parts) or not all(
+        re.search(r"[^\W\d_]", p) for p in parts
+    ):
+        return None
+    return parts[0], " ".join(parts[1:])
+
+
+# --------------------------------------------------------------------------- #
+#  Oqim
+# --------------------------------------------------------------------------- #
+def handle_update(update):
+    if "message" in update:
+        handle_message(update["message"])
+    elif "callback_query" in update:
+        handle_callback(update["callback_query"])
+    elif "chat_member" in update:
+        handle_chat_member(update["chat_member"])
+
+
+def _user_fields(user):
+    return {
+        "username": user.get("username", "")[:64],
+        "first_name": user.get("first_name", "")[:120],
+        "last_name": user.get("last_name", "")[:120],
+    }
+
+
+def handle_message(msg):
+    if msg.get("chat", {}).get("type") != "private":
+        return  # guruh/kanal xabarlariga javob bermaymiz
+    user = msg.get("from") or {}
+    chat_id = msg["chat"]["id"]
+    text = (msg.get("text") or "").strip()
+
+    if text.startswith("/start"):
+        parts = text.split(maxsplit=1)
+        return start(user, chat_id, parts[1] if len(parts) > 1 else "")
+
+    contest = Contest.active()
+    if not contest:
+        return send(chat_id, "Hozir faol konkurs yo'q.", REMOVE_KB)
+    p = Participant.objects.filter(contest=contest, telegram_id=user.get("id")).first()
+    if not p:
+        return send(chat_id, "Ro'yxatdan o'tish uchun /start bosing.")
+
+    if p.state == Participant.State.CONSENT:
+        return send(chat_id, "Davom etish uchun avval rozilik bildiring.", CONSENT_KB)
+
+    if p.state == Participant.State.NAME:
+        names = valid_name(text)
+        if not names:
+            return send(chat_id, "Iltimos, ism va familiyangizni to'liq yozing (masalan: Azizbek Karimov).")
+        p.first_name, p.last_name = names
+        p.state = Participant.State.PHONE
+        p.save(update_fields=["first_name", "last_name", "state"])
+        return send(chat_id, "Rahmat! Endi telefon raqamingizni yuboring — pastdagi tugmani bosing.", PHONE_KB)
+
+    if p.state == Participant.State.PHONE:
+        contact = msg.get("contact")
+        if contact and contact.get("user_id") == user.get("id"):
+            p.phone = normalize_phone(contact.get("phone_number"))
+            p.state = Participant.State.DONE
+            p.save(update_fields=["phone", "state"])
+            return complete(p)
+        return send(chat_id, "Telefon raqamini faqat pastdagi tugma orqali yuborish mumkin.", PHONE_KB)
+
+    # DONE: qayta yozgan odamga havolalarni eslatamiz
+    return complete(p)
+
+
+def start(user, chat_id, param):
+    contest = Contest.active()
+    if not contest:
+        return send(chat_id, "Hozir faol konkurs yo'q.", REMOVE_KB)
+    telegram_id = user.get("id")
+    p, created = Participant.objects.get_or_create(
+        contest=contest, telegram_id=telegram_id, defaults=_user_fields(user),
+    )
+    if created and param.startswith("r_"):
+        referrer = Participant.objects.filter(contest=contest, pk=_int(param[2:])).first()
+        if referrer and referrer.telegram_id != telegram_id:
+            p.referred_by = referrer
+            p.save(update_fields=["referred_by"])
+
+    if p.state == Participant.State.DONE:
+        return complete(p, greeting="Xush kelibsiz, siz allaqachon ro'yxatdan o'tgansiz.")
+
+    if p.state == Participant.State.CONSENT:
+        intro = contest.description or f"{contest.name} konkursiga xush kelibsiz!"
+        return send(chat_id, f"{intro}\n\nDavom etish uchun ma'lumotlaringiz (ism, familiya, telefon) "
+                             "kerakligiga rozilik bildiring.", CONSENT_KB)
+    if p.state == Participant.State.NAME:
+        return send(chat_id, "Ism va familiyangizni yozing.")
+    return send(chat_id, "Telefon raqamingizni yuboring.", PHONE_KB)
+
+
+def handle_callback(cq):
+    answer_callback(cq.get("id"))
+    chat_id = (cq.get("message") or {}).get("chat", {}).get("id")
+    user = cq.get("from") or {}
+    contest = Contest.active()
+    p = Participant.objects.filter(contest=contest, telegram_id=user.get("id")).first() if contest else None
+    if not p or chat_id is None:
+        return
+    decision = (cq.get("data") or "").split(":", 1)[-1]
+    if p.state != Participant.State.CONSENT:
+        return
+    if decision == "yes":
+        p.state = Participant.State.NAME
+        p.consent_at = timezone.now()
+        p.save(update_fields=["state", "consent_at"])
+        return send(chat_id, "Rahmat! Ism va familiyangizni yozing (masalan: Azizbek Karimov).")
+    send(chat_id, "Rozilik bermaganingiz uchun konkursda ishtirok etolmaysiz. Fikringiz o'zgarsa — /start.")
+
+
+def complete(p, greeting="Ro'yxatdan o'tdingiz! 🎉"):
+    """Ishtirokchiga kanal havolasi va shaxsiy referal havolasini yuboradi."""
+    try:
+        channel_link = invite_link_for(p.referred_by or p)
+    except PublishError as exc:
+        log.warning("Kanal havolasi yaratilmadi: %s", exc)
+        channel_link = "(havola hozir mavjud emas — admin bilan bog'laning)"
+    count = p.referrals.filter(is_active=True).count()
+    text = (
+        f"{greeting}\n\n"
+        f"1) Kanalga qo'shiling: {channel_link}\n\n"
+        f"2) Do'stlaringizni taklif qiling — sizning shaxsiy havolangiz:\n{p.personal_link}\n\n"
+        f"Hozirgacha taklif qilganlaringiz: {count} ta.\n"
+        "Har bir do'stingiz kanalga qo'shilganda sizga xabar yuboramiz."
+    )
+    return send(p.telegram_id, text, REMOVE_KB)
+
+
+def handle_chat_member(cm):
+    link = (cm.get("invite_link") or {}).get("invite_link")
+    if not link:
+        return  # faqat taklif havolasi orqali qo'shilganlar hisobga olinadi
+    referrer = Participant.objects.filter(invite_link=link).select_related("contest").first()
+    if not referrer:
+        return
+    if (cm.get("chat") or {}).get("id") is None:
+        return
+    member = cm.get("new_chat_member") or {}
+    old_status, new_status = cm.get("old_chat_member", {}).get("status"), member.get("status")
+    user = member.get("user") or {}
+    if user.get("id") == referrer.telegram_id:
+        return  # o'zini o'zi taklif qilish
+
+    if new_status in JOINED and old_status in LEFT + (None,):
+        name = " ".join(p for p in (user.get("first_name"), user.get("last_name")) if p) or str(user.get("id"))
+        _, created = Referral.objects.get_or_create(
+            contest=referrer.contest, joined_telegram_id=user.get("id"),
+            defaults={"referrer": referrer, "joined_name": name[:200]},
+        )
+        if created:
+            count = referrer.referrals.filter(is_active=True).count()
+            send(referrer.telegram_id, f"🎉 {name} kanalga qo'shildi!\nSizning hisobingiz: {count} ta odam.")
+    elif new_status in LEFT and old_status in JOINED:
+        Referral.objects.filter(contest=referrer.contest, joined_telegram_id=user.get("id")).update(
+            is_active=False, left_at=timezone.now(),
+        )
+
+
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+# --------------------------------------------------------------------------- #
+#  Webhook
+# --------------------------------------------------------------------------- #
+@csrf_exempt
+def webhook(request):
+    secret = settings.TELEGRAM_WEBHOOK_SECRET
+    if not secret:
+        return HttpResponseNotFound()
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    if request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != secret:
+        return HttpResponse(status=403)
+    try:
+        update = json.loads(request.body or b"{}")
+    except ValueError:
+        return HttpResponse("ok")
+    try:
+        handle_update(update)
+    except Exception:  # Telegram xatoga qayta-qayta urinmasligi uchun doim 200
+        log.exception("Bot yangilanishini qayta ishlashda xatolik")
+    return HttpResponse("ok")

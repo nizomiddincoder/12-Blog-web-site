@@ -1,11 +1,12 @@
 from django import forms
 from django.contrib import admin, messages
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 
 from . import publishers, publishing
+from .contest_models import Contest, Participant, Referral
 from .favicons import favicon_img, host_of
 from .media_utils import MEDIA_EXTENSIONS, extension
 from .models import (
@@ -497,3 +498,102 @@ class SocialAccountAdmin(admin.ModelAdmin):
             "opts": self.model._meta,
         }
         return TemplateResponse(request, "admin/core/connections.html", context)
+
+
+# --------------------------------------------------------------------------- #
+#  Telegram konkursi: konkurslar, ishtirokchilar, referallar
+# --------------------------------------------------------------------------- #
+def _active_referrals(**extra):
+    return Count("referrals", filter=Q(referrals__is_active=True, **extra), distinct=True)
+
+
+@admin.register(Contest)
+class ContestAdmin(admin.ModelAdmin):
+    list_display = ("name", "is_active", "participants_count", "referrals_count", "starts_at", "ends_at")
+    list_editable = ("is_active",)
+    readonly_fields = ("leaderboard",)
+    fieldsets = (
+        (None, {"fields": ("name", "is_active", "starts_at", "ends_at")}),
+        ("Kanal va matn", {"fields": ("channel_id", "description")}),
+        ("Natijalar", {"fields": ("leaderboard",)}),
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(
+            _participants=Count("participants", distinct=True),
+            _referrals=_active_referrals(),
+        )
+
+    @admin.display(description="Ishtirokchilar", ordering="_participants")
+    def participants_count(self, obj):
+        return obj._participants
+
+    @admin.display(description="Referallar (kanalda)", ordering="_referrals")
+    def referrals_count(self, obj):
+        return obj._referrals
+
+    @admin.display(description="Yetakchilar (top 10)")
+    def leaderboard(self, obj):
+        if not obj.pk:
+            return "—"
+        top = (
+            Participant.objects.filter(contest=obj)
+            .annotate(n=_active_referrals())
+            .filter(n__gt=0).order_by("-n", "created_at")[:10]
+        )
+        rows = format_html_join(
+            "", "<tr><td>{}</td><td>{}</td><td>{}</td><td><b>{}</b></td></tr>",
+            ((i, p.full_name or p.username or p.telegram_id, p.phone or "—", p.n)
+             for i, p in enumerate(top, start=1)),
+        )
+        if not rows:
+            return "Hali referallar yo'q."
+        return format_html(
+            '<table class="ds-table"><thead><tr><th>#</th><th>Ism</th><th>Telefon</th><th>Taklif</th></tr>'
+            "</thead><tbody>{}</tbody></table>", rows,
+        )
+
+
+@admin.register(Participant)
+class ParticipantAdmin(admin.ModelAdmin):
+    list_display = ("display_name", "username", "phone", "contest", "state", "referred_by",
+                    "referrals_count", "created_at")
+    list_select_related = ("contest", "referred_by")
+    list_filter = ("contest", "state")
+    search_fields = ("first_name", "last_name", "username", "phone")
+    readonly_fields = ("telegram_id", "username", "first_name", "last_name", "phone", "state",
+                       "referred_by", "invite_link", "consent_at", "created_at")
+    fields = readonly_fields
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_refs=_active_referrals())
+
+    @admin.display(description="Ism familiya", ordering="first_name")
+    def display_name(self, obj):
+        return obj.full_name or "—"
+
+    @admin.display(description="Taklif qilgan odamlar", ordering="_refs")
+    def referrals_count(self, obj):
+        return obj._refs
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False  # faqat ko'rish va o'chirish (shaxsiy ma'lumot so'ralganda)
+
+
+@admin.register(Referral)
+class ReferralAdmin(admin.ModelAdmin):
+    list_display = ("joined_name", "joined_telegram_id", "referrer", "contest", "is_active", "joined_at", "left_at")
+    list_select_related = ("referrer", "contest")
+    list_filter = ("contest", "is_active")
+    search_fields = ("joined_name", "referrer__first_name", "referrer__last_name")
+    readonly_fields = ("contest", "referrer", "joined_telegram_id", "joined_name", "joined_at", "is_active", "left_at")
+    fields = readonly_fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

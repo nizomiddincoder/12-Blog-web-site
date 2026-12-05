@@ -67,6 +67,28 @@ Instagram ilovalaridagi redirect manzilini ham yangilang.
 
 ---
 
+## 3b-bosqich. Telegram konkurs boti (referal)
+
+Bu bot ishtirokchilarni ro'yxatdan o'tkazadi va do'stlarini kanalga qo'shganlarini sanaydi.
+Post yuboradigan bot bilan **bir xil bot** ishlatiladi.
+
+1. Railway Variables: `TELEGRAM_WEBHOOK_SECRET=<uzun tasodifiy satr>` (masalan, 1-bosqichdagi buyruq bilan yarating).
+2. Telegram kanalda botni **administrator** qiling va quyidagi huquqlarni bering:
+   **"Foydalanuvchilarni taklif qilish" (havolalar yaratish)** va "Xabar joylash".
+   Kanal ochiq yoki yopiq bo'lishi mumkin — ikkalasida ham ishlaydi.
+3. Deploy tugagach (Railway'da shell yoki lokal terminal, `SITE_URL` va `TELEGRAM_WEBHOOK_SECRET` sozlangan bo'lishi kerak):
+   ```powershell
+   .\.venv\Scripts\python manage.py telegram_webhook
+   ```
+   Holatni ko'rish: `python manage.py telegram_webhook --info`.
+4. Admin panel → **Konkurslar** → yangi konkurs → **Faol** ni belgilang. Maqsad matnini "Maqsad haqida matn" maydoniga yozing.
+5. Natijalar: **Ishtirokchilar** (ism, telefon, nechta odam taklif qilgani) va **Referallar** bo'limlarida. Konkurs sahifasining pastida **Yetakchilar** jadvali bor — g'olib shu yerdan aniqlanadi (eng ko'p taklif qilgan).
+
+> Qoidalar: o'zini o'zi taklif qilish sanalmaydi; bir odam ikki marta sanalmaydi; kanaldan chiqib ketgan odam hisobdan tushadi.
+> Ishtirokchi shaxsiy ma'lumotini o'chirish so'ralsa — **Ishtirokchilar** bo'limidan o'chiring.
+
+---
+
 ## 4-bosqich. LinkedIn (shaxsiy profil)
 
 1. https://www.linkedin.com/developers/apps → **Create app**.

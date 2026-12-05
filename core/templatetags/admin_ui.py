@@ -45,6 +45,14 @@ NAV_ICONS = {
     "Referral": "bi-diagram-3", "SocialAccount": "bi-share", "PostStat": "bi-bar-chart",
     "StatSnapshot": "bi-graph-up", "SiteSettings": "bi-gear", "User": "bi-person", "Group": "bi-shield",
 }
+# Yon menyuda qisqa yorliqlar (to'liq nomlar sahifa sarlavhalarida qoladi)
+NAV_LABELS = {
+    "Post": "Postlar", "Project": "Loyihalar", "Experience": "Tajriba", "Service": "Xizmatlar",
+    "Testimonial": "Fikr-mulohazalar", "FAQ": "Savol-javoblar", "Stat": "Raqamlar", "Company": "Hamkor kompaniyalar",
+    "Contest": "Konkurslar", "Participant": "Ishtirokchilar", "Referral": "Referallar",
+    "SocialAccount": "Ijtimoiy tarmoqlar", "PostStat": "Post statistikasi", "StatSnapshot": "Statistika (kunlik)",
+    "SiteSettings": "Sayt sozlamalari", "User": "Foydalanuvchilar", "Group": "Guruhlar",
+}
 NAV_FAVICONS = {
     "SocialAccount": ["telegram", "linkedin", "instagram"],
     "Contest": ["telegram"], "Participant": ["telegram"], "Referral": ["telegram"],
@@ -79,7 +87,7 @@ def admin_nav(context):
 
 def _nav_item(model, name, path):
     return {
-        "name": model["name"],
+        "name": NAV_LABELS.get(name, model["name"]),
         "url": model["admin_url"],
         "icon": NAV_ICONS.get(name, "bi-circle"),
         "active": path.startswith(model["admin_url"]),

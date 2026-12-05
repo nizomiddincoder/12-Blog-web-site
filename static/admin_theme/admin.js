@@ -63,26 +63,38 @@
   }
 })();
 
-/* Yon menyu: guruhlar yopiq/ochiq holati eslab qolinadi (faol guruh doim ochiq turadi) */
+/* Yon menyu: (1) yashirish/ko'rsatish, (2) bo'limlar accordion — bittasi ochiq, oxirgi tanlangan eslab qolinadi */
 (function () {
   "use strict";
-  var KEY = "ds-nav-closed";
+  var HIDDEN_KEY = "ds-nav-hidden", OPEN_KEY = "ds-nav-open";
 
-  function read() {
-    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
+  function store(key, value) {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* xotira yopiq */ }
   }
-  function write(state) {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* xotira yopiq bo'lsa — e'tibor bermaymiz */ }
+  function load(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
   }
 
-  var closed = read();
-  document.querySelectorAll(".ds-rail__section").forEach(function (section) {
-    var key = section.dataset.section;
-    if (!section.hasAttribute("data-active") && closed[key]) section.removeAttribute("open");
+  if (load(HIDDEN_KEY) === "1") document.body.classList.add("ds-nav-hidden");
+  document.querySelectorAll("[data-nav-toggle]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var hidden = document.body.classList.toggle("ds-nav-hidden");
+      store(HIDDEN_KEY, hidden ? "1" : null);
+    });
+  });
+
+  var sections = Array.prototype.slice.call(document.querySelectorAll(".ds-rail__section"));
+  if (!sections.length) return;
+  var hasActive = sections.some(function (s) { return s.hasAttribute("data-active"); });
+  if (!hasActive) {
+    var saved = load(OPEN_KEY);
+    sections.forEach(function (s) { if (s.dataset.section === saved) s.open = true; });
+  }
+  sections.forEach(function (section) {
     section.addEventListener("toggle", function () {
-      var state = read();
-      if (section.open) delete state[key]; else state[key] = 1;
-      write(state);
+      if (!section.open) return;
+      sections.forEach(function (other) { if (other !== section) other.open = false; });
+      store(OPEN_KEY, section.dataset.section);
     });
   });
 })();

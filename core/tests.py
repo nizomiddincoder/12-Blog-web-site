@@ -315,92 +315,6 @@ class SocialPublisherTests(TestCase):
         self.assertIn("internetda", instagram.InstagramPublisher().problem())
 
 
-@override_settings(ANTHROPIC_API_KEY="sk-ant-test", COMPOSIO_API_KEY="cmp-test",
-                   COMPOSIO_MCP_URL="https://connect.composio.dev/mcp")
-class StatsSyncTests(TestCase):
-    CLAUDE_TEXT = json.dumps({
-        "instagram": {"followers": 1234, "media_count": 40,
-                      "recent_posts": [{"likes": 10, "comments": 2}, {"likes": 30, "comments": 4}]},
-        "youtube": None,
-        "errors": [],
-    })
-
-    def fake_response(self, text):
-        resp = mock.Mock(status_code=200)
-        resp.json.return_value = {"content": [{"type": "text", "text": text}]}
-        return resp
-
-    def test_sync_saves_metrics_and_sends_mcp_request(self):
-        from core import stats_sync
-        from core.stats_models import StatSnapshot
-
-        with mock.patch("core.stats_sync.requests.post", return_value=self.fake_response(self.CLAUDE_TEXT)) as post:
-            count = stats_sync.sync()
-        sent = post.call_args.kwargs["json"]
-        self.assertEqual(sent["mcp_servers"][0]["url"], "https://connect.composio.dev/mcp")
-        self.assertEqual(sent["mcp_servers"][0]["authorization_token"], "cmp-test")
-        self.assertEqual(sent["tools"][0]["type"], "mcp_toolset")
-        self.assertEqual(post.call_args.kwargs["headers"]["x-api-key"], "sk-ant-test")
-
-        self.assertEqual(count, 4)  # followers, media_count, avg_likes, avg_comments
-        values = dict(StatSnapshot.objects.values_list("metric", "value"))
-        self.assertEqual(values["followers"], 1234)
-        self.assertEqual(values["avg_likes_last5"], 20)
-        self.assertEqual(values["avg_comments_last5"], 3)
-        self.assertFalse(StatSnapshot.objects.filter(platform="youtube").exists())
-
-    def test_text_around_json_is_tolerated(self):
-        from core import stats_sync
-
-        with mock.patch("core.stats_sync.requests.post",
-                        return_value=self.fake_response("Mana natija:\n" + self.CLAUDE_TEXT + "\nRahmat")):
-            self.assertEqual(stats_sync.sync(), 4)
-
-    def test_bad_json_is_reported(self):
-        from core import stats_sync
-
-        with mock.patch("core.stats_sync.requests.post", return_value=self.fake_response("bu JSON emas")):
-            with self.assertRaises(stats_sync.StatsError):
-                stats_sync.sync()
-
-    def test_api_error_is_reported_without_key(self):
-        from core import stats_sync
-
-        resp = mock.Mock(status_code=401, text="invalid x-api-key")
-        with mock.patch("core.stats_sync.requests.post", return_value=resp):
-            with self.assertRaises(stats_sync.StatsError) as ctx:
-                stats_sync.sync()
-        self.assertNotIn("sk-ant-test", str(ctx.exception))
-
-    @override_settings(COMPOSIO_API_KEY="")
-    def test_missing_key_is_clear(self):
-        from core import stats_sync
-
-        with self.assertRaisesMessage(stats_sync.StatsError, "COMPOSIO_API_KEY"):
-            stats_sync.build_request()
-
-    def test_fresh_telegram_does_not_block_daily_sync(self):
-        from core import stats_sync
-        from core.stats_models import StatSnapshot
-
-        StatSnapshot.objects.create(platform="telegram", metric="subscribers", value=5)
-        self.assertTrue(stats_sync.is_stale(20))  # Instagram/YouTube hali yangilanmagan
-        StatSnapshot.objects.create(platform="instagram", metric="followers", value=5)
-        self.assertFalse(stats_sync.is_stale(20))
-
-    def test_sync_stats_command_skips_when_fresh(self):
-        from django.core.management import call_command
-        from io import StringIO
-        from core.stats_models import StatSnapshot
-
-        StatSnapshot.objects.create(platform="instagram", metric="followers", value=5)
-        out = StringIO()
-        with mock.patch("core.stats_sync.requests.post") as post:
-            call_command("sync_stats", "--if-stale", stdout=out)
-        post.assert_not_called()
-        self.assertIn("o'tkazib", out.getvalue())
-
-
 @override_settings(MAKE_RESULT_SECRET="s3cret-test")
 class MakeResultTests(TestCase):
     def setUp(self):
@@ -433,6 +347,95 @@ class MakeResultTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+@override_settings(SITE_URL="https://misol.uz")
+class InstagramStatsTests(TestCase):
+    """Statistika Instagram Graph API orqali olinadi — AI model va Composio ishlatilmaydi."""
+
+    def setUp(self):
+        SocialAccount.objects.create(platform="instagram", account_id="17841", access_token="IGT",
+                                     expires_at=timezone.now() + timedelta(days=50))
+
+    def account_routes(self):
+        return FakeHTTP({
+            ("GET", "/me/media"): FakeResponse(payload={"data": [
+                {"like_count": 10, "comments_count": 2}, {"like_count": 30, "comments_count": 4}]}),
+            ("GET", "/v25.0/me"): FakeResponse(payload={"followers_count": 1234, "media_count": 40}),
+        })
+
+    def test_sync_saves_account_metrics_without_ai(self):
+        from core import stats_sync
+        from core.stats_models import StatSnapshot
+
+        fake = self.account_routes()
+        with mock.patch("core.publishers.base.requests.request", side_effect=fake):
+            self.assertEqual(stats_sync.sync(), 4)  # followers, media, avg likes, avg comments
+        self.assertTrue(all(url.startswith("https://graph.instagram.com/") for _, url, _ in fake.calls))
+        values = dict(StatSnapshot.objects.values_list("metric", "value"))
+        self.assertEqual(values["followers"], 1234)
+        self.assertEqual(values["avg_likes_last5"], 20)
+        self.assertEqual(values["avg_comments_last5"], 3)
+
+    def test_not_connected_is_reported(self):
+        from core import stats_sync
+
+        SocialAccount.objects.all().delete()
+        with self.assertRaises(stats_sync.StatsError):
+            stats_sync.sync()
+
+    def test_post_stats_are_saved(self):
+        from core import post_stats
+        from core.stats_models import PostStat
+
+        post = Post.objects.create(title="Statistika")
+        PostDelivery.objects.create(post=post, platform="instagram", status=PostDelivery.Status.SENT,
+                                    external_ids=["M1"], sent_at=timezone.now() - timedelta(days=1))
+        fake = FakeHTTP({("GET", "/v25.0/M1"): FakeResponse(payload={"like_count": 7, "comments_count": 1})})
+        with mock.patch("core.publishers.base.requests.request", side_effect=fake):
+            self.assertEqual(post_stats.sync_due(), 2)
+        values = dict(PostStat.objects.values_list("metric", "value"))
+        self.assertEqual(values, {"likes": 7.0, "comments": 1.0})
+
+    def test_one_failing_post_does_not_stop_the_rest(self):
+        from core import post_stats
+        from core.stats_models import PostStat
+
+        for ext in ("BAD", "M2"):
+            post = Post.objects.create(title=f"Post {ext}")
+            PostDelivery.objects.create(post=post, platform="instagram", status=PostDelivery.Status.SENT,
+                                        external_ids=[ext], sent_at=timezone.now() - timedelta(days=1))
+        fake = FakeHTTP({
+            ("GET", "/v25.0/BAD"): FakeResponse(status=400, payload={"error": {"message": "Unsupported get request"}}),
+            ("GET", "/v25.0/M2"): FakeResponse(payload={"like_count": 3, "comments_count": 0}),
+        })
+        with mock.patch("core.publishers.base.requests.request", side_effect=fake):
+            self.assertEqual(post_stats.sync_due(), 2)
+        self.assertEqual(PostStat.objects.filter(external_id="M2").count(), 2)
+        self.assertFalse(PostStat.objects.filter(external_id="BAD").exists())
+
+    def test_fresh_telegram_does_not_block_daily_sync(self):
+        from core import stats_sync
+        from core.stats_models import StatSnapshot
+
+        StatSnapshot.objects.create(platform="telegram", metric="subscribers", value=5)
+        self.assertTrue(stats_sync.is_stale(20))  # Instagram hali yangilanmagan
+        StatSnapshot.objects.create(platform="instagram", metric="followers", value=5)
+        self.assertFalse(stats_sync.is_stale(20))
+
+    def test_sync_stats_command_skips_when_fresh(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        from core import stats_sync
+        from core.stats_models import StatSnapshot
+
+        StatSnapshot.objects.create(platform="instagram", metric="followers", value=5)
+        out = StringIO()
+        with mock.patch("core.stats_sync.sync") as sync:
+            call_command("sync_stats", "--if-stale", stdout=out)
+        sync.assert_not_called()
+        self.assertIn("o'tkazib", out.getvalue())
+
+
 class PostStatsRuleTests(TestCase):
     def make_sent(self, platform, days_ago, ext="ID1"):
         post = Post.objects.create(title=f"{platform} {days_ago}")
@@ -444,31 +447,20 @@ class PostStatsRuleTests(TestCase):
         from core import post_stats
         from core.stats_models import PostStat as PS
 
-        fresh = self.make_sent("instagram", 1)       # 1 kun: kuniga bir marta -> due
-        old = self.make_sent("instagram", 31)        # 30 kundan keyin -> yo'q
-        telegram = self.make_sent("telegram", 1)     # faqat IG/YT -> yo'q
+        fresh = self.make_sent("instagram", 1, "M1")       # 1 kun: kuniga bir marta -> due
+        old = self.make_sent("instagram", 31, "M2")        # 30 kundan keyin -> yo'q
+        telegram = self.make_sent("telegram", 1)           # faqat Instagram -> yo'q
         self.assertEqual([d.pk for d in post_stats.due_targets()], [fresh.pk])
 
-        PS.objects.create(post=fresh.post, platform="instagram", external_id="ID1", metric="likes", value=1)
-        self.assertEqual(post_stats.due_targets(), [])  # bugun allaqachon olingan
+        PS.objects.create(post=fresh.post, platform="instagram", external_id="M1", metric="likes", value=1)
+        self.assertEqual(post_stats.due_targets(), [])     # bugun allaqachon olingan
 
-        week_old = self.make_sent("youtube", 10)     # 7 kundan keyin: haftada bir marta
-        PS.objects.create(post=week_old.post, platform="youtube", external_id="ID1", metric="views", value=5)
+        week_old = self.make_sent("instagram", 10, "M3")   # 7 kundan keyin: haftada bir marta
+        PS.objects.create(post=week_old.post, platform="instagram", external_id="M3", metric="likes", value=5)
         PS.objects.filter(post=week_old.post).update(fetched_at=timezone.now() - timedelta(days=2))
         self.assertEqual(post_stats.due_targets(), [])
         self.assertNotIn(old.pk, [d.pk for d in post_stats.due_targets()])
         self.assertNotIn(telegram.pk, [d.pk for d in post_stats.due_targets()])
-
-    def test_parse_matches_only_requested_ids(self):
-        from core import post_stats
-
-        d = self.make_sent("instagram", 1, ext="IG-1")
-        text = json.dumps({"items": [
-            {"platform": "instagram", "external_id": "IG-1", "likes": 12, "comments": 3, "views": None},
-            {"platform": "instagram", "external_id": "UNKNOWN", "likes": 99},
-        ]})
-        rows = post_stats.parse(text, [d])
-        self.assertEqual(sorted((m, v) for _, m, v in rows), [("comments", 3.0), ("likes", 12.0)])
 
 
 class TelegramSubscribersTests(TestCase):

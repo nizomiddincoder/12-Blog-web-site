@@ -4,7 +4,7 @@ from core import stats_sync
 
 
 class Command(BaseCommand):
-    help = "Instagram/YouTube statistikasini Claude + Composio orqali olib, bazaga yozadi."
+    help = "Instagram akkaunt statistikasini API orqali olib, bazaga yozadi (AI model ishlatilmaydi)."
 
     def add_arguments(self, parser):
         parser.add_argument(

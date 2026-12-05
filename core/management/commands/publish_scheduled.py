@@ -28,8 +28,6 @@ def maybe_sync_stats():
         except Exception as exc:  # tarmoq/Telegram xatosi statistikani to'xtatmasin
             log.warning("Telegram obunachilari olinmadi: %s", exc)
 
-    if not (settings.ANTHROPIC_API_KEY and settings.COMPOSIO_API_KEY):
-        return
     if stats_sync.is_stale(20) and _retry_ok("daily"):
         _last_attempt["daily"] = timezone.now()
         try:
@@ -38,7 +36,7 @@ def maybe_sync_stats():
         except stats_sync.StatsError as exc:
             log.warning("Kunlik statistika olinmadi: %s", exc)
 
-    if post_stats.due_targets() and _retry_ok("posts"):
+    if _retry_ok("posts") and post_stats.due_targets():  # arzon tekshiruv avval — DB so'rovlari kamroq
         _last_attempt["posts"] = timezone.now()
         try:
             post_stats.sync_due()
@@ -67,5 +65,8 @@ class Command(BaseCommand):
             self.run_once()
             return
         while True:
-            self.run_once()
+            try:
+                self.run_once()
+            except Exception:  # bitta xato butun rejalashtiruvchini to'xtatib qo'ymasin
+                log.exception("Rejalashtiruvchi bir aylanishda xatolik")
             time.sleep(60)

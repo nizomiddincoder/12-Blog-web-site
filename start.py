@@ -29,17 +29,10 @@ def main():
         if not get_user_model().objects.filter(username=os.environ["DJANGO_SUPERUSER_USERNAME"]).exists():
             manage("createsuperuser", "--noinput")
 
-    # Rejalashtirilgan postlarni har daqiqada tekshiruvchi fon jarayoni.
-    subprocess.Popen([sys.executable, "manage.py", "publish_scheduled", "--loop"])
-
-    port = os.getenv("PORT", "8000")
+    # Rejalashtirish (postlar, statistika) gunicorn ichidagi oqimda ishlaydi — gunicorn.conf.py ga qarang.
     os.execvp(sys.executable, [
         sys.executable, "-m", "gunicorn", "config.wsgi:application",
-        "--bind", f"0.0.0.0:{port}",
-        "--workers", os.getenv("WEB_CONCURRENCY", "2"),
-        "--threads", "8",
-        "--timeout", "900",
-        "--access-logfile", "-",
+        "-c", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gunicorn.conf.py"),
     ])
 
 

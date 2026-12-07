@@ -10,6 +10,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
+def clean_env(name, default=""):
+    """Muhit o'zgaruvchisi qiymati. Railway'da placeholder qavslari (<...>) qolib ketsa, ularni olib tashlaydi."""
+    return os.getenv(name, default).strip().strip("<>").strip()
+
+
 def env_bool(name, default=False):
     value = os.getenv(name)
     if value is None:
@@ -23,7 +28,7 @@ def env_list(name, default=""):
 
 ON_RAILWAY = bool(os.getenv("RAILWAY_ENVIRONMENT"))
 DEBUG = env_bool("DEBUG", not ON_RAILWAY)
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-change-me")
+SECRET_KEY = clean_env("SECRET_KEY", "dev-insecure-change-me")
 if not DEBUG and SECRET_KEY.startswith("dev-insecure"):
     raise ImproperlyConfigured("Production uchun .env faylida SECRET_KEY ni o'rnating.")
 
@@ -134,32 +139,32 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Sayt ---
 SITE_URL = (os.getenv("SITE_URL") or (f"https://{RAILWAY_PUBLIC_DOMAIN}" if RAILWAY_PUBLIC_DOMAIN else "")).rstrip("/")
-ADMIN_URL = os.getenv("ADMIN_URL", "admin/").strip("/") + "/"
+ADMIN_URL = clean_env("ADMIN_URL", "admin/").strip("/") + "/"
 
 # --- LinkedIn (shaxsiy profil) ---
-LINKEDIN_CLIENT_ID = os.getenv("LINKEDIN_CLIENT_ID", "").strip()
-LINKEDIN_CLIENT_SECRET = os.getenv("LINKEDIN_CLIENT_SECRET", "").strip()
+LINKEDIN_CLIENT_ID = clean_env("LINKEDIN_CLIENT_ID")
+LINKEDIN_CLIENT_SECRET = clean_env("LINKEDIN_CLIENT_SECRET")
 # LinkedIn API versiyasi (YYYYMM). Versiyalar ~1 yil ishlaydi; xato bersa yangirog'ini yozing.
 LINKEDIN_API_VERSION = os.getenv("LINKEDIN_API_VERSION", "202607").strip()
 
 # --- Instagram (Business akkaunt) ---
-INSTAGRAM_APP_ID = os.getenv("INSTAGRAM_APP_ID", "").strip()
-INSTAGRAM_APP_SECRET = os.getenv("INSTAGRAM_APP_SECRET", "").strip()
+INSTAGRAM_APP_ID = clean_env("INSTAGRAM_APP_ID")
+INSTAGRAM_APP_SECRET = clean_env("INSTAGRAM_APP_SECRET")
 INSTAGRAM_API_VERSION = os.getenv("INSTAGRAM_API_VERSION", "v25.0").strip()
 # Make natijalarini (post ID lari) qabul qilish uchun maxfiy kalit. Make shu kalitni sarlavhada yuboradi.
-MAKE_RESULT_SECRET = os.getenv("MAKE_RESULT_SECRET", "").strip()
+MAKE_RESULT_SECRET = clean_env("MAKE_RESULT_SECRET")
 
 # Make.com orqali yuborish: berilsa, Instagram postlari shu webhook'ga ketadi (Meta ilovasi kerak emas).
 MAKE_INSTAGRAM_WEBHOOK_URL = os.getenv("MAKE_INSTAGRAM_WEBHOOK_URL", "").strip()
 
 # --- Telegram ---
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-TELEGRAM_CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
+TELEGRAM_BOT_TOKEN = clean_env("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHANNEL_ID = clean_env("TELEGRAM_CHANNEL_ID")
 TELEGRAM_API_BASE = os.getenv("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
 # Rasmiy Bot API orqali bot 50 MB gacha fayl yubora oladi. O'z Bot API serveringiz bo'lsa — 2000 gacha.
 TELEGRAM_MAX_UPLOAD_MB = int(os.getenv("TELEGRAM_MAX_UPLOAD_MB", "50"))
 # Bot webhook'ini himoyalash uchun maxfiy satr (bo'sh bo'lsa, webhook o'chiq turadi)
-TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+TELEGRAM_WEBHOOK_SECRET = clean_env("TELEGRAM_WEBHOOK_SECRET")
 
 # Video o'lchamlarini aniqlash uchun (ixtiyoriy). Topilmasa — video baribir ishlaydi.
 FFPROBE_PATH = os.getenv("FFPROBE_PATH") or shutil.which("ffprobe")

@@ -638,6 +638,18 @@ class ContestBotTests(TestCase):
         self.assertEqual(self.client.post("/telegram/webhook/", data="{}", content_type="application/json").status_code, 404)
 
 
+class CleanEnvTests(TestCase):
+    def test_angle_brackets_are_stripped(self):
+        import os
+        from unittest import mock
+
+        from config.settings import clean_env
+
+        with mock.patch.dict(os.environ, {"CLEAN_TEST": "  <boshqaruv-7x2/>  "}):
+            self.assertEqual(clean_env("CLEAN_TEST"), "boshqaruv-7x2/")
+        self.assertEqual(clean_env("CLEAN_TEST_MISSING", "x"), "x")
+
+
 class AdminContestPagesTests(TestCase):
     def setUp(self):
         from core.contest_models import Contest, Participant, Referral

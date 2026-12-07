@@ -103,9 +103,16 @@ class ContestBotTests(TestCase):
         p = Participant.objects.get()
         self.assertEqual((p.first_name, p.last_name, p.phone), ("Azizbek", "Karimov", "+998901234567"))
         self.assertEqual(p.state, Participant.State.DONE)
-        last = self.bot.sent[-1]["text"]
-        self.assertIn("https://t.me/+link1", last)
-        self.assertIn(f"https://t.me/testbot?start=r_{p.pk}", last)
+        info, promo = self.bot.sent[-2], self.bot.sent[-1]
+        ref_link = f"https://t.me/testbot?start=r_{p.pk}"
+        self.assertIn("https://t.me/+link1", info["text"])
+        self.assertIn(ref_link, info["text"])
+        # reklama posti: HTML, ichida shaxsiy havola, ostida "Do'stlarga yuborish" tugmasi
+        self.assertEqual(promo["parse_mode"], "HTML")
+        self.assertIn(f'<a href="{ref_link}">', promo["text"])
+        button = json.loads(promo["reply_markup"])["inline_keyboard"][0][0]
+        self.assertEqual(button["text"], "📤 Do'stlarga yuborish")
+        self.assertTrue(button["url"].startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Ftestbot%3Fstart%3Dr_"))
 
     def test_referral_is_counted_and_owner_is_notified(self):
         from core.contest_models import Participant, Referral
@@ -117,7 +124,7 @@ class ContestBotTests(TestCase):
         self.update(self.click(2, "consent:yes"))
         self.update(self.text(2, "Vali Valiyev"))
         self.update(self.contact(2, "+998902222222"))
-        self.assertIn("https://t.me/+link1", self.bot.sent[-1]["text"])  # do'st eganing kanal havolasi bilan kiradi
+        self.assertIn("https://t.me/+link1", self.bot.sent[-2]["text"])  # do'st eganing kanal havolasi bilan kiradi
 
         self.bot.sent.clear()
         self.assertEqual(self.join("https://t.me/+link1", 2).status_code, 200)

@@ -8,9 +8,11 @@ Oqim:
 Bot webhook orqali ishlaydi: POST /telegram/webhook/ (sarlavhada maxfiy kalit).
 Webhook'ni o'rnatish: python manage.py telegram_webhook
 """
+import html
 import json
 import logging
 import re
+from urllib.parse import quote
 
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseNotFound
@@ -35,6 +37,21 @@ PHONE_KB = {"keyboard": [[{"text": "📱 Telefonni yuborish", "request_contact":
             "resize_keyboard": True, "one_time_keyboard": True}
 REMOVE_KB = {"remove_keyboard": True}
 
+# Ro'yxatdan o'tgandan keyin yuboriladigan reklama posti (HTML). {link} — ishtirokchining shaxsiy referal havolasi.
+PROMO_POST = (
+    "🤖 <b>AI bilan pul ishlash — endi dasturchilarning ishi emas</b>\n\n"
+    "Claude hozir dunyodagi eng kuchli AI'lardan biri. Uni to'g'ri ishlatganlar allaqachon:\n"
+    "✅ Telegram botlar yasab, bizneslarga sotyapti\n"
+    "✅ Ish jarayonlarini avtomatlashtiryapti\n"
+    "✅ Kontent va videoni daqiqalarda tayyorlayapti\n\n"
+    "Shu kanalda bularning hammasini <b>noldan, oddiy tilda</b> o'rgatishadi. "
+    "Muallif dasturchi emas, lekin AI bilan 4 ta ishlaydigan dastur qurgan.\n\n"
+    "🎁 Hozir konkurs: g'olib <b>1 oylik Claude Pro</b> obunasini bepul oladi\n"
+    "📅 15-dekabr: <b>bepul ochiq dars</b>\n\n"
+    "👉 <a href=\"{link}\">Qo'shilish uchun shu yerni bosing</a>"
+)
+SHARE_TEXT = "🎁 1 oylik Claude Pro yutib ol va AI bilan pul ishlashni o'rgan! Qo'shil 👇"
+
 
 # --------------------------------------------------------------------------- #
 #  Telegram yordamchilari
@@ -45,8 +62,10 @@ def bot_username():
     return _username_cache["name"]
 
 
-def send(chat_id, text, markup=None):
+def send(chat_id, text, markup=None, as_html=False):
     data = {"chat_id": chat_id, "text": text}
+    if as_html:
+        data["parse_mode"] = "HTML"
     if markup is not None:
         data["reply_markup"] = json.dumps(markup)
     try:
@@ -210,16 +229,28 @@ def complete(p, greeting="Ro'yxatdan o'tdingiz! 🎉"):
         personal_link = p.personal_link
     except PublishError as exc:
         log.warning("Bot username olinmadi: %s", exc)
-        personal_link = "(havola hozir mavjud emas — keyinroq /start bosing)"
+        personal_link = ""
     count = p.referrals.filter(is_active=True).count()
     text = (
         f"{greeting}\n\n"
         f"1) Kanalga qo'shiling: {channel_link}\n\n"
-        f"2) Do'stlaringizni taklif qiling — sizning shaxsiy havolangiz:\n{personal_link}\n\n"
+        f"2) Do'stlaringizni taklif qiling — sizning shaxsiy havolangiz:\n"
+        f"{personal_link or '(havola hozir mavjud emas — keyinroq /start bosing)'}\n\n"
         f"Hozirgacha taklif qilganlaringiz: {count} ta.\n"
-        "Har bir do'stingiz kanalga qo'shilganda sizga xabar yuboramiz."
+        "Har bir do'stingiz kanalga qo'shilganda sizga xabar yuboramiz.\n"
+        "Pastdagi postni do'stlaringizga yuboring 👇"
     )
-    return send(p.telegram_id, text, REMOVE_KB)
+    result = send(p.telegram_id, text, REMOVE_KB)
+    if personal_link:
+        send_promo(p.telegram_id, personal_link)
+    return result
+
+
+def send_promo(chat_id, link):
+    """Do'stlarga yuborish uchun reklama posti + "Do'stlarga yuborish" tugmasi."""
+    share_url = f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(SHARE_TEXT, safe='')}"
+    kb = {"inline_keyboard": [[{"text": "📤 Do'stlarga yuborish", "url": share_url}]]}
+    return send(chat_id, PROMO_POST.format(link=html.escape(link, quote=True)), kb, as_html=True)
 
 
 def handle_chat_member(cm):

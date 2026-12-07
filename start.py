@@ -10,10 +10,25 @@ def manage(*args):
     subprocess.run([sys.executable, "manage.py", *args], check=True)
 
 
-def main():
-    data_dir = os.getenv("DATA_DIR")
+def check_storage():
+    """Baza qayerda saqlanayotganini logga yozadi; Railway'da Volume bo'lmasa baland ogohlantiradi."""
+    volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+    data_dir = volume or os.getenv("DATA_DIR", "").strip().strip("<>").strip()
     if data_dir:
         os.makedirs(os.path.join(data_dir, "media"), exist_ok=True)
+    print(f"Ma'lumotlar papkasi: {data_dir or '(loyiha papkasi)'}", flush=True)
+    if os.getenv("RAILWAY_ENVIRONMENT") and not volume:
+        print(
+            "\n" + "!" * 70 + "\n"
+            "DIQQAT: Railway Volume ulanmagan! Baza va yuklangan fayllar vaqtinchalik diskda —\n"
+            "keyingi deployda HAMMASI O'CHIB KETADI. Railway → xizmat → Attach Volume → Mount path: /data\n"
+            + "!" * 70 + "\n",
+            flush=True,
+        )
+
+
+def main():
+    check_storage()
 
     manage("migrate", "--noinput")
     manage("collectstatic", "--noinput", "--verbosity", "0")

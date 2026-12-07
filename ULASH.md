@@ -207,6 +207,8 @@ Buni Railway'da avtomatik ishlaydigan fon jarayoni bajaradi.
   qo'ying (masalan `202610`).
 - **Instagram: `Insufficient developer role`** — 5-bosqichning 3-bandi (Tester taklifini qabul qilish).
 - **Instagram: rasm/video yuklanmadi** — sayt internetdan ochilishini tekshiring. Video MP4 (H.264) bo'lsin.
-- **Railway: har deploydan keyin postlar yo'qoladi** — Volume `/data` ga ulanmagan yoki `DATA_DIR` yo'q.
+- **Railway: har deploydan keyin postlar yo'qoladi** — Volume ulanmagan. Deploy logida `DIQQAT: Railway Volume
+  ulanmagan!` chiqadi. Xizmatga Volume qo'shing (Mount path: `/data`). Volume ulangach, sayt uning manzilini
+  avtomatik ishlatadi va logda `Ma'lumotlar papkasi: /data` ko'rinadi.
 
 Keyingi bosqich: **YouTube va TikTok** (ular auditdan o'tishni talab qiladi).

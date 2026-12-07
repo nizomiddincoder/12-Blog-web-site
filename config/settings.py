@@ -43,7 +43,10 @@ if RAILWAY_PUBLIC_DOMAIN:
 ALLOWED_HOSTS += ["healthcheck.railway.app"]
 
 # Ma'lumotlar (baza va yuklangan fayllar) papkasi. Railway'da Volume ulanadigan joy: /data
-DATA_DIR = Path(os.getenv("DATA_DIR") or BASE_DIR)
+# Railway Volume ulangan bo'lsa, uning haqiqiy manzili (RAILWAY_VOLUME_MOUNT_PATH) ustun turadi —
+# DATA_DIR boshqa papkani ko'rsatib qolsa ham baza doimiy diskka yoziladi va deployda o'chmaydi.
+RAILWAY_VOLUME_MOUNT_PATH = clean_env("RAILWAY_VOLUME_MOUNT_PATH")
+DATA_DIR = Path(RAILWAY_VOLUME_MOUNT_PATH or clean_env("DATA_DIR") or BASE_DIR)
 
 INSTALLED_APPS = [
     "django.contrib.admin",

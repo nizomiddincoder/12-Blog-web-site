@@ -145,12 +145,11 @@ def normalize_phone(raw):
 
 
 def valid_name(text):
+    """Har qanday matn qabul qilinadi: birinchi so'z — ism, qolgani (bo'lsa) — familiya. Faqat bo'sh bo'lmasin."""
     parts = [p for p in NAME_RE.split((text or "").strip()) if p]
-    if len(parts) < 2 or any(len(p) > 60 for p in parts) or not all(
-        re.search(r"[^\W\d_]", p) for p in parts
-    ):
+    if not parts:
         return None
-    return parts[0], " ".join(parts[1:])
+    return parts[0][:120], " ".join(parts[1:])[:120]
 
 
 # --------------------------------------------------------------------------- #
@@ -198,7 +197,7 @@ def handle_message(msg):
     if p.state == Participant.State.NAME:
         names = valid_name(text)
         if not names:
-            return send(chat_id, "Iltimos, ism va familiyangizni to'liq yozing (masalan: Azizbek Karimov).")
+            return send(chat_id, "Ismingizni matn ko'rinishida yozib yuboring.")
         p.first_name, p.last_name = names
         p.state = Participant.State.PHONE
         p.save(update_fields=["first_name", "last_name", "state"])
@@ -314,10 +313,20 @@ def start(user, chat_id, param):
 
     if p.state == Participant.State.CONSENT:
         intro = contest.description or f"{contest.name} konkursiga xush kelibsiz!"
-        return send(chat_id, f"{intro}\n\nDavom etish uchun ma'lumotlaringiz (ism, familiya, telefon) "
-                             "kerakligiga rozilik bildiring.", CONSENT_KB)
+        # Kanal havolasi darhol — ro'yxatdan o'tmasa ham kanalga qo'shila oladi (taklif qilgan odamga sanaladi)
+        channel_link = channel_link_for(p)
+        keyboard = CONSENT_KB
+        text = (f"{intro}\n\nKonkursda qatnashish uchun ma'lumotlaringiz (ism, familiya, telefon) "
+                "kerakligiga rozilik bildiring.")
+        if channel_link:
+            keyboard = {"inline_keyboard": [
+                [{"text": "📢 Kanalga qo'shilish", "url": channel_link, "style": "primary"}],
+                *CONSENT_KB["inline_keyboard"],
+            ]}
+            text = f"{intro}\n\n👇 Avval kanalga qo'shiling.\n\n" + text.split("\n\n", 1)[1]
+        return send(chat_id, text, keyboard)
     if p.state == Participant.State.NAME:
-        return send(chat_id, "Ism va familiyangizni yozing.")
+        return send(chat_id, "Ismingizni yozing.")
     return send(chat_id, "Telefon raqamingizni yuboring.", PHONE_KB)
 
 
@@ -337,7 +346,7 @@ def handle_callback(cq):
         p.state = Participant.State.NAME
         p.consent_at = timezone.now()
         p.save(update_fields=["state", "consent_at"])
-        return send(chat_id, "Rahmat! Ism va familiyangizni yozing (masalan: Azizbek Karimov).")
+        return send(chat_id, "Rahmat! Ismingizni yozing.")
     send(chat_id, "Rozilik bermaganingiz uchun konkursda ishtirok etolmaysiz. Fikringiz o'zgarsa — /start.")
 
 
@@ -348,11 +357,7 @@ def complete(p, with_menu=False):
     with_menu: ro'yxatdan endi o'tganda postdan keyin menyu tugmalari bilan qisqa xabar ham yuboriladi
     (Telegram bitta xabarga ham post tugmalarini, ham menyu tugmalarini qo'yishga ruxsat bermaydi).
     """
-    try:
-        channel_link = invite_link_for(p.referred_by or p)
-    except PublishError as exc:
-        log.warning("Kanal havolasi yaratilmadi (bot kanalda adminmi?): %s", exc)
-        channel_link = ""
+    channel_link = channel_link_for(p)
     try:
         personal_link = p.personal_link
     except PublishError as exc:
@@ -368,6 +373,15 @@ def complete(p, with_menu=False):
         send(p.telegram_id, "👇 Natijangiz, reyting va taklif havolangiz — pastdagi tugmalarda.\n"
                             "Savol bo'lsa, shu yerga yozing — admin javob beradi.", MENU_KB)
     return result
+
+
+def channel_link_for(p):
+    """Kanalga kirish havolasi: taklif qilgan odamniki (referal unga sanaladi), bo'lmasa o'zining havolasi."""
+    try:
+        return invite_link_for(p.referred_by or p)
+    except PublishError as exc:
+        log.warning("Kanal havolasi yaratilmadi (bot kanalda adminmi?): %s", exc)
+        return ""
 
 
 def promo_keyboard(personal_link, channel_link=""):

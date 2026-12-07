@@ -98,8 +98,6 @@ class ContestBotTests(TestCase):
 
         self.update(self.text(1, "/start"))
         self.update(self.click(1, "consent:yes"))
-        self.update(self.text(1, "Azizbek"))  # bitta so'z — qabul qilinmaydi
-        self.assertEqual(Participant.objects.get().state, Participant.State.NAME)
         self.update(self.text(1, "Azizbek Karimov"))
         self.update(self.text(1, "salom"))  # telefon tugmasisiz
         self.update(self.contact(1, "+998 90 123 45 67"))
@@ -168,6 +166,33 @@ class ContestBotTests(TestCase):
         self.contest.refresh_from_db()
         self.assertFalse(self.contest.is_active)
         self.assertEqual(Contest.active(), new)
+
+    def test_any_name_text_is_accepted(self):
+        from core.contest_models import Participant
+
+        for uid, text, expected in ((1, "Azizbek", ("Azizbek", "")), (2, "AZ 123 🚀 pro", ("AZ", "123 🚀 pro"))):
+            self.update(self.text(uid, "/start"))
+            self.update(self.click(uid, "consent:yes"))
+            self.update(self.text(uid, text))
+            p = Participant.objects.get(telegram_id=uid)
+            self.assertEqual((p.first_name, p.last_name, p.state), (*expected, Participant.State.PHONE))
+
+    def test_start_gives_channel_link_immediately(self):
+        from core.contest_models import Participant, Referral
+
+        self.update(self.text(1, "/start"))
+        rows = json.loads(self.bot.sent[-1]["reply_markup"])["inline_keyboard"]
+        self.assertEqual((rows[0][0]["text"], rows[0][0]["url"]), ("📢 Kanalga qo'shilish", "https://t.me/+link1"))
+        self.assertEqual(rows[1][0]["callback_data"], "consent:yes")  # rozilik tugmalari joyida
+
+        # taklif qilingan do'st /start bosgan zahoti taklif qilganning havolasini oladi
+        self.register(1, "Azizbek", "Karimov", "+998901111111")
+        owner = Participant.objects.get(telegram_id=1)
+        self.update(self.text(2, f"/start r_{owner.pk}"))
+        self.assertIn("https://t.me/+link1", self.bot.sent[-1]["reply_markup"])
+        # ro'yxatdan o'tmasdan kanalga kirsa ham taklif qilganga sanaladi
+        self.join("https://t.me/+link1", 2)
+        self.assertEqual(Referral.objects.filter(referrer=owner, is_active=True).count(), 1)
 
     def test_menu_buttons_and_inbox(self):
         from core.contest_models import BotUser, InboxMessage, Participant, Referral

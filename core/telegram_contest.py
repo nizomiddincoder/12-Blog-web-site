@@ -265,11 +265,14 @@ def webhook(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     if request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != secret:
+        log.warning("Webhook: secret mos kelmadi — so'rov rad etildi")
         return HttpResponse(status=403)
     try:
         update = json.loads(request.body or b"{}")
     except ValueError:
+        log.warning("Webhook: JSON noto'g'ri")
         return HttpResponse("ok")
+    log.info("Webhook: yangilanish keldi (%s)", ", ".join(update.keys()) or "bo'sh")
     try:
         handle_update(update)
     except Exception:  # Telegram xatoga qayta-qayta urinmasligi uchun doim 200

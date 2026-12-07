@@ -12,6 +12,7 @@ import html
 import json
 import logging
 import re
+import time
 from urllib.parse import quote
 
 from django.conf import settings
@@ -50,7 +51,9 @@ PROMO_POST = (
     "📅 15-dekabr: <b>bepul ochiq dars</b>\n\n"
     "👉 <a href=\"{link}\">Qo'shilish uchun shu yerni bosing</a>"
 )
-SHARE_TEXT = "🎁 1 oylik Claude Pro yutib ol va AI bilan pul ishlashni o'rgan! Qo'shil 👇"
+# Post oldidan "yozmoqda..." necha soniya ko'rinadi
+TYPING_SECONDS = 1.5
+SHARE_TEXT ="🎁 1 oylik Claude Pro yutib ol va AI bilan pul ishlashni o'rgan! Qo'shil 👇"
 
 
 # --------------------------------------------------------------------------- #
@@ -73,6 +76,16 @@ def send(chat_id, text, markup=None, as_html=False):
     except PublishError as exc:  # foydalanuvchi botni bloklagan bo'lishi mumkin — webhook buzilmasin
         log.warning("Xabar yuborilmadi (%s): %s", chat_id, exc)
         return None
+
+
+def show_typing(chat_id, seconds=TYPING_SECONDS):
+    """Bot nomi ostida "yozmoqda..." ko'rsatadi va biroz kutadi (xatoda jim o'tib ketadi)."""
+    try:
+        call("sendChatAction", data={"chat_id": chat_id, "action": "typing"}, retries=0)
+    except PublishError as exc:
+        log.warning("sendChatAction: %s", exc)
+        return
+    time.sleep(seconds)
 
 
 def answer_callback(callback_id):
@@ -188,7 +201,7 @@ def start(user, chat_id, param):
             p.save(update_fields=["referred_by"])
 
     if p.state == Participant.State.DONE:
-        return complete(p, greeting="Xush kelibsiz, siz allaqachon ro'yxatdan o'tgansiz.")
+        return complete(p)
 
     if p.state == Participant.State.CONSENT:
         intro = contest.description or f"{contest.name} konkursiga xush kelibsiz!"
@@ -218,39 +231,38 @@ def handle_callback(cq):
     send(chat_id, "Rozilik bermaganingiz uchun konkursda ishtirok etolmaysiz. Fikringiz o'zgarsa — /start.")
 
 
-def complete(p, greeting="Ro'yxatdan o'tdingiz! 🎉"):
-    """Ishtirokchiga kanal havolasi va shaxsiy referal havolasini yuboradi."""
+def complete(p):
+    """Ro'yxatdan o'tgan ishtirokchiga bitta xabar: reklama posti + tugmalar.
+
+    Tugmalar: "Kanalga qo'shilish" (taklif qilgan odamning kanal havolasi — referal shu orqali sanaladi)
+    va "Do'stlarga yuborish" (shaxsiy referal havola bilan ulashish oynasi).
+    """
     try:
         channel_link = invite_link_for(p.referred_by or p)
     except PublishError as exc:
-        log.warning("Kanal havolasi yaratilmadi: %s", exc)
-        channel_link = "(havola hozir mavjud emas — admin bilan bog'laning)"
+        log.warning("Kanal havolasi yaratilmadi (bot kanalda adminmi?): %s", exc)
+        channel_link = ""
     try:
         personal_link = p.personal_link
     except PublishError as exc:
         log.warning("Bot username olinmadi: %s", exc)
         personal_link = ""
-    count = p.referrals.filter(is_active=True).count()
-    text = (
-        f"{greeting}\n\n"
-        f"1) Kanalga qo'shiling: {channel_link}\n\n"
-        f"2) Do'stlaringizni taklif qiling — sizning shaxsiy havolangiz:\n"
-        f"{personal_link or '(havola hozir mavjud emas — keyinroq /start bosing)'}\n\n"
-        f"Hozirgacha taklif qilganlaringiz: {count} ta.\n"
-        "Har bir do'stingiz kanalga qo'shilganda sizga xabar yuboramiz.\n"
-        "Pastdagi postni do'stlaringizga yuboring 👇"
-    )
-    result = send(p.telegram_id, text, REMOVE_KB)
-    if personal_link:
-        send_promo(p.telegram_id, personal_link)
-    return result
+    if not personal_link:
+        return send(p.telegram_id, "Ro'yxatdan o'tdingiz! 🎉 Havolalar hozir tayyor emas — birozdan so'ng /start bosing.",
+                    REMOVE_KB)
+    show_typing(p.telegram_id)
+    return send(p.telegram_id, PROMO_POST.format(link=html.escape(personal_link, quote=True)),
+                promo_keyboard(personal_link, channel_link), as_html=True)
 
 
-def send_promo(chat_id, link):
-    """Do'stlarga yuborish uchun reklama posti + "Do'stlarga yuborish" tugmasi."""
-    share_url = f"https://t.me/share/url?url={quote(link, safe='')}&text={quote(SHARE_TEXT, safe='')}"
-    kb = {"inline_keyboard": [[{"text": "📤 Do'stlarga yuborish", "url": share_url}]]}
-    return send(chat_id, PROMO_POST.format(link=html.escape(link, quote=True)), kb, as_html=True)
+def promo_keyboard(personal_link, channel_link=""):
+    # style: "success" — yashil tugma (Telegram 2026-fevraldan keyingi ilovalarda; eskilarida oddiy rangda chiqadi)
+    share_url = f"https://t.me/share/url?url={quote(personal_link, safe='')}&text={quote(SHARE_TEXT, safe='')}"
+    rows = []
+    if channel_link:
+        rows.append([{"text": "📢 Kanalga qo'shilish", "url": channel_link, "style": "primary"}])
+    rows.append([{"text": "📤 Do'stlarga yuborish", "url": share_url, "style": "success"}])
+    return {"inline_keyboard": rows}
 
 
 def handle_chat_member(cm):

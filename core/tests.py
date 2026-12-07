@@ -53,9 +53,12 @@ class ContestBotTests(TestCase):
         self.contest = Contest.objects.create(name="Test konkurs", is_active=True, description="Maqsad matni")
         self.patch = mock.patch("core.telegram_api.requests.post", side_effect=self.bot)
         self.patch.start()
+        self.sleep = mock.patch("core.telegram_contest.time.sleep")  # "yozmoqda..." pauzasi testni sekinlashtirmasin
+        self.sleep.start()
 
     def tearDown(self):
         self.patch.stop()
+        self.sleep.stop()
 
     def update(self, payload, secret="hook-secret"):
         return self.client.post("/telegram/webhook/", data=json.dumps(payload), content_type="application/json",
@@ -103,16 +106,17 @@ class ContestBotTests(TestCase):
         p = Participant.objects.get()
         self.assertEqual((p.first_name, p.last_name, p.phone), ("Azizbek", "Karimov", "+998901234567"))
         self.assertEqual(p.state, Participant.State.DONE)
-        info, promo = self.bot.sent[-2], self.bot.sent[-1]
+        # ro'yxatdan o'tgach faqat bitta xabar: reklama posti (HTML) + tugmalar
+        promo = self.bot.sent[-1]
+        self.assertEqual(self.bot.methods[-2:], ["sendChatAction", "sendMessage"])  # avval "yozmoqda..."
+        self.assertNotIn("Kanalga qo'shiling:", self.bot.sent[-2]["text"])
         ref_link = f"https://t.me/testbot?start=r_{p.pk}"
-        self.assertIn("https://t.me/+link1", info["text"])
-        self.assertIn(ref_link, info["text"])
-        # reklama posti: HTML, ichida shaxsiy havola, ostida "Do'stlarga yuborish" tugmasi
         self.assertEqual(promo["parse_mode"], "HTML")
         self.assertIn(f'<a href="{ref_link}">', promo["text"])
-        button = json.loads(promo["reply_markup"])["inline_keyboard"][0][0]
-        self.assertEqual(button["text"], "📤 Do'stlarga yuborish")
-        self.assertTrue(button["url"].startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Ftestbot%3Fstart%3Dr_"))
+        channel_btn, share_btn = [row[0] for row in json.loads(promo["reply_markup"])["inline_keyboard"]]
+        self.assertEqual((channel_btn["text"], channel_btn["url"]), ("📢 Kanalga qo'shilish", "https://t.me/+link1"))
+        self.assertEqual((share_btn["text"], share_btn["style"]), ("📤 Do'stlarga yuborish", "success"))
+        self.assertTrue(share_btn["url"].startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Ftestbot%3Fstart%3Dr_"))
 
     def test_referral_is_counted_and_owner_is_notified(self):
         from core.contest_models import Participant, Referral
@@ -124,7 +128,7 @@ class ContestBotTests(TestCase):
         self.update(self.click(2, "consent:yes"))
         self.update(self.text(2, "Vali Valiyev"))
         self.update(self.contact(2, "+998902222222"))
-        self.assertIn("https://t.me/+link1", self.bot.sent[-2]["text"])  # do'st eganing kanal havolasi bilan kiradi
+        self.assertIn("https://t.me/+link1", self.bot.sent[-1]["reply_markup"])  # do'st eganing kanal havolasi bilan kiradi
 
         self.bot.sent.clear()
         self.assertEqual(self.join("https://t.me/+link1", 2).status_code, 200)

@@ -347,8 +347,9 @@ class ContestAdmin(admin.ModelAdmin):
 
 @admin.register(Participant)
 class ParticipantAdmin(admin.ModelAdmin):
-    list_display = ("display_name", "username", "phone", "contest", "state", "referred_by",
-                    "referrals_count", "created_at")
+    # "Konkurs" ustuni yo'q — bir vaqtda bitta faol konkurs; kerak bo'lsa yuqoridagi saralash orqali tanlanadi
+    list_display = ("display_name", "username", "phone", "state", "referred_by",
+                    "referrals_count", "joined")
     list_select_related = ("contest", "referred_by")
     list_filter = ("contest", "state")
     search_fields = ("first_name", "last_name", "username", "phone")
@@ -366,6 +367,10 @@ class ParticipantAdmin(admin.ModelAdmin):
     @admin.display(description="Taklif qilgan odamlar", ordering="_refs")
     def referrals_count(self, obj):
         return obj._refs
+
+    @admin.display(description="Qo'shilgan", ordering="created_at")
+    def joined(self, obj):
+        return timezone.localtime(obj.created_at).strftime("%d.%m.%Y %H:%M")
 
     def has_add_permission(self, request):
         return False

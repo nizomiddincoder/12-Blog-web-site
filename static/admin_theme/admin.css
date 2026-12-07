@@ -1288,8 +1288,8 @@ a.addlink, a.changelink, a.deletelink, a.viewlink, a.inlineviewlink, a.inlinecha
 }
 #result_list thead th .text, #result_list thead th .text a, #result_list thead th .text span { padding: 0; }
 /* Django'ning "#changelist table thead th" qoidalaridan kuchliroq — ustunlar yopishmasin */
-#changelist #result_list thead th { padding: 14px 16px; }
-#changelist #result_list tbody td, #changelist #result_list tbody th { padding: 14px 16px; }
+#changelist #result_list thead th { padding: 12px 12px; }
+#changelist #result_list tbody td, #changelist #result_list tbody th { padding: 12px 12px; }
 #changelist #result_list thead th.action-checkbox-column,
 #changelist #result_list tbody td.action-checkbox { width: 18px; padding-left: 22px; padding-right: 6px; }
 #result_list thead th a:link, #result_list thead th a:visited { color: var(--ds-muted); }
@@ -1408,6 +1408,40 @@ a.addlink, a.changelink, a.deletelink, a.viewlink, a.inlineviewlink, a.inlinecha
 #changelist-filter #changelist-filter-extra-actions { margin: 0; padding: 4px 20px 0; }
 #changelist-filter #changelist-filter-extra-actions a { padding: 4px 0; font-size: .78rem; color: var(--ds-accent-strong); }
 #changelist-filter #changelist-filter-extra-actions a:hover { background: none; }
+
+/* Saralash — o'ng ustun emas, jadval ustidagi ixcham qator: jadval butun kenglikni egallaydi */
+#changelist .changelist-form-container { flex-direction: column; align-items: stretch; gap: 12px; }
+#changelist .changelist-form-container > div,
+#changelist .changelist-form-container:has(#changelist-filter) > div { width: 100%; max-width: none; min-width: 0; }
+#changelist-filter {
+  order: 0;
+  flex: 0 0 auto;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  overflow: visible;
+}
+#changelist-filter h2 { margin: 0; padding: 0; font-size: .8rem; color: var(--ds-muted); background: none; }
+#changelist-filter details { display: flex; align-items: center; gap: 8px; margin: 0; }
+#changelist-filter details > summary {
+  display: inline-flex; align-items: center; margin: 0; padding: 0;
+  font-size: .76rem; white-space: nowrap; list-style: none;
+}
+#changelist-filter details > summary::-webkit-details-marker { display: none; }
+#changelist-filter details > summary::after { content: ":"; }
+#changelist-filter details[open] > ul,
+#changelist-filter ul { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+#changelist-filter a {
+  padding: 4px 10px; border: 1px solid var(--ds-line, rgba(255,255,255,.12)); border-radius: 999px;
+  font-size: .76rem; line-height: 1.3; white-space: nowrap;
+}
+#changelist-filter li.selected a { border-color: transparent; }
+#changelist-filter #changelist-filter-extra-actions { display: flex; gap: 10px; padding: 0; margin-left: auto; order: 9; }
+#changelist-filter #changelist-filter-extra-actions h3 { margin: 0; padding: 0; }
+#changelist-filter #changelist-filter-extra-actions a { padding: 0; border: 0; font-size: .74rem; }
 
 .xfull ul.toplinks, .date-hierarchy { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; }
 ul.toplinks li { margin: 0; }
@@ -1667,7 +1701,6 @@ body.login .password-reset-link { margin: 12px 0 0; text-align: center; }
 
 @media (max-width: 1024px) {
   #changelist.module, #changelist { flex-direction: column; align-items: stretch; }
-  #changelist-filter { order: 0; flex-basis: auto; width: 100%; }
 }
 
 @media (max-width: 900px) {

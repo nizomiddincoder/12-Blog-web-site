@@ -76,11 +76,10 @@ Post yuboradigan bot bilan **bir xil bot** ishlatiladi.
 2. Telegram kanalda botni **administrator** qiling va quyidagi huquqlarni bering:
    **"Foydalanuvchilarni taklif qilish" (havolalar yaratish)** va "Xabar joylash".
    Kanal ochiq yoki yopiq bo'lishi mumkin — ikkalasida ham ishlaydi.
-3. Deploy tugagach (Railway'da shell yoki lokal terminal, `SITE_URL` va `TELEGRAM_WEBHOOK_SECRET` sozlangan bo'lishi kerak):
-   ```powershell
-   .\.venv\Scripts\python manage.py telegram_webhook
-   ```
-   Holatni ko'rish: `python manage.py telegram_webhook --info`.
+3. Webhook har deployda avtomatik o'rnatiladi (`TELEGRAM_BOT_TOKEN` va `TELEGRAM_WEBHOOK_SECRET` berilgan bo'lsa).
+   Railway logida `Webhook o'rnatildi: https://.../telegram/webhook/` qatori chiqishi kerak.
+   Holatni ko'rish (Railway shell'da): `python manage.py telegram_webhook --info`.
+   Lokal terminaldan ishga tushirmang — lokal `.env` dagi secret serverdagidan farq qilsa, bot jim qoladi.
 4. Admin panel → **Konkurslar** → yangi konkurs → **Faol** ni belgilang. Maqsad matnini "Maqsad haqida matn" maydoniga yozing.
 5. Natijalar: **Ishtirokchilar** (ism, telefon, nechta odam taklif qilgani) va **Referallar** bo'limlarida. Konkurs sahifasining pastida **Yetakchilar** jadvali bor — g'olib shu yerdan aniqlanadi (eng ko'p taklif qilgan).
 

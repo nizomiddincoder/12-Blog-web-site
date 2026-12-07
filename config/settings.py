@@ -138,7 +138,17 @@ DATA_UPLOAD_MAX_NUMBER_FILES = 200
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Sayt ---
-SITE_URL = (os.getenv("SITE_URL") or (f"https://{RAILWAY_PUBLIC_DOMAIN}" if RAILWAY_PUBLIC_DOMAIN else "")).rstrip("/")
+SITE_URL = (clean_env("SITE_URL") or (f"https://{RAILWAY_PUBLIC_DOMAIN}" if RAILWAY_PUBLIC_DOMAIN else "")).rstrip("/")
+if SITE_URL and "://" not in SITE_URL:
+    SITE_URL = f"https://{SITE_URL}"
+if SITE_URL:
+    # Telegram webhook shu domenga keladi — ALLOWED_HOSTS da bo'lmasa Django 400 qaytaradi va bot jim qoladi.
+    from urllib.parse import urlparse as _urlparse
+
+    _site_host = _urlparse(SITE_URL).hostname
+    if _site_host and _site_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_site_host)
+        CSRF_TRUSTED_ORIGINS.append(f"https://{_site_host}")
 _admin_raw = clean_env("ADMIN_URL", "admin/")
 if "://" in _admin_raw:  # to'liq manzil berilsa (https://domen/boshqaruv/) — faqat yo'l qismini olamiz
     from urllib.parse import urlparse

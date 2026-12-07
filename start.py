@@ -28,6 +28,13 @@ def main():
         if not get_user_model().objects.filter(username=os.environ["DJANGO_SUPERUSER_USERNAME"]).exists():
             manage("createsuperuser", "--noinput")
 
+    # Telegram bot webhook'i: har deployda serverning o'z SITE_URL va TELEGRAM_WEBHOOK_SECRET qiymatlari bilan
+    # qayta o'rnatiladi — qo'lda ishga tushirish va lokal/server sozlamalari farqi tufayli bot jim qolmaydi.
+    if os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_WEBHOOK_SECRET"):
+        result = subprocess.run([sys.executable, "manage.py", "telegram_webhook"])
+        if result.returncode != 0:
+            print("OGOHLANTIRISH: Telegram webhook o'rnatilmadi — yuqoridagi xatoni ko'ring.", flush=True)
+
     os.execvp(sys.executable, [
         sys.executable, "-m", "gunicorn", "config.wsgi:application",
         "-c", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gunicorn.conf.py"),

@@ -206,11 +206,16 @@ def complete(p, greeting="Ro'yxatdan o'tdingiz! 🎉"):
     except PublishError as exc:
         log.warning("Kanal havolasi yaratilmadi: %s", exc)
         channel_link = "(havola hozir mavjud emas — admin bilan bog'laning)"
+    try:
+        personal_link = p.personal_link
+    except PublishError as exc:
+        log.warning("Bot username olinmadi: %s", exc)
+        personal_link = "(havola hozir mavjud emas — keyinroq /start bosing)"
     count = p.referrals.filter(is_active=True).count()
     text = (
         f"{greeting}\n\n"
         f"1) Kanalga qo'shiling: {channel_link}\n\n"
-        f"2) Do'stlaringizni taklif qiling — sizning shaxsiy havolangiz:\n{p.personal_link}\n\n"
+        f"2) Do'stlaringizni taklif qiling — sizning shaxsiy havolangiz:\n{personal_link}\n\n"
         f"Hozirgacha taklif qilganlaringiz: {count} ta.\n"
         "Har bir do'stingiz kanalga qo'shilganda sizga xabar yuboramiz."
     )

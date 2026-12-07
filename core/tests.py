@@ -106,10 +106,10 @@ class ContestBotTests(TestCase):
         p = Participant.objects.get()
         self.assertEqual((p.first_name, p.last_name, p.phone), ("Azizbek", "Karimov", "+998901234567"))
         self.assertEqual(p.state, Participant.State.DONE)
-        # ro'yxatdan o'tgach faqat bitta xabar: reklama posti (HTML) + tugmalar
-        promo = self.bot.sent[-1]
-        self.assertEqual(self.bot.methods[-2:], ["sendChatAction", "sendMessage"])  # avval "yozmoqda..."
-        self.assertNotIn("Kanalga qo'shiling:", self.bot.sent[-2]["text"])
+        # ro'yxatdan o'tgach: "yozmoqda..." → reklama posti (HTML) + tugmalar → menyu tugmalari bilan qisqa xabar
+        promo, menu = self.bot.sent[-2], self.bot.sent[-1]
+        self.assertEqual(self.bot.methods[-3:], ["sendChatAction", "sendMessage", "sendMessage"])
+        self.assertIn("📊 Natijam", json.loads(menu["reply_markup"])["keyboard"][0][0]["text"])
         ref_link = f"https://t.me/testbot?start=r_{p.pk}"
         self.assertEqual(promo["parse_mode"], "HTML")
         self.assertIn(f'<a href="{ref_link}">', promo["text"])
@@ -128,7 +128,7 @@ class ContestBotTests(TestCase):
         self.update(self.click(2, "consent:yes"))
         self.update(self.text(2, "Vali Valiyev"))
         self.update(self.contact(2, "+998902222222"))
-        self.assertIn("https://t.me/+link1", self.bot.sent[-1]["reply_markup"])  # do'st eganing kanal havolasi bilan kiradi
+        self.assertIn("https://t.me/+link1", self.bot.sent[-2]["reply_markup"])  # do'st eganing kanal havolasi bilan kiradi
 
         self.bot.sent.clear()
         self.assertEqual(self.join("https://t.me/+link1", 2).status_code, 200)
@@ -168,6 +168,62 @@ class ContestBotTests(TestCase):
         self.contest.refresh_from_db()
         self.assertFalse(self.contest.is_active)
         self.assertEqual(Contest.active(), new)
+
+    def test_menu_buttons_and_inbox(self):
+        from core.contest_models import BotUser, InboxMessage, Participant, Referral
+
+        self.register(1, "Azizbek", "Karimov", "+998901111111")
+        self.register(2, "Vali", "Valiyev", "+998902222222")
+        owner = Participant.objects.get(telegram_id=1)
+        Referral.objects.create(contest=self.contest, referrer=owner, joined_telegram_id=50, joined_name="Do'st")
+
+        self.update(self.text(1, "📊 Natijam"))
+        reply = self.bot.sent[-1]
+        self.assertIn("<b>1</b> ta", reply["text"])
+        self.assertIn("<b>1</b> / 2", reply["text"])
+        self.assertIn("Natijam", reply["reply_markup"])  # doimiy menyu tugmalari
+
+        self.update(self.text(2, "/reyting"))
+        self.assertIn("🥇 Azizbek K. — 1 ta", self.bot.sent[-1]["text"])
+
+        self.update(self.text(2, "Ochiq dars qachon?"))
+        msg = InboxMessage.objects.get()
+        self.assertEqual((msg.user.telegram_id, msg.text), (2, "Ochiq dars qachon?"))
+        self.assertIn("adminga yetkazildi", self.bot.sent[-1]["text"])
+        self.assertEqual(BotUser.objects.count(), 2)
+
+    def test_leave_without_invite_link_updates_count(self):
+        from core.contest_models import Participant, Referral
+
+        self.register(1, "Azizbek", "Karimov", "+998901111111")
+        self.join("https://t.me/+link1", 2)
+        self.bot.sent.clear()
+        # haqiqiy Telegram chiqish xabarida invite_link bo'lmaydi
+        self.update({"update_id": 4, "chat_member": {
+            "chat": {"id": -1001, "type": "channel"}, "from": {"id": 2},
+            "old_chat_member": {"status": "member", "user": {"id": 2}},
+            "new_chat_member": {"status": "left", "user": {"id": 2}},
+        }})
+        self.assertFalse(Referral.objects.get().is_active)
+        self.assertIn("kanaldan chiqdi", self.bot.sent[-1]["text"])
+        # yana shu havola orqali qaytsa — qayta sanaladi
+        self.join("https://t.me/+link1", 2)
+        self.assertEqual(Participant.objects.get(telegram_id=1).referrals.filter(is_active=True).count(), 1)
+
+    def test_broadcast_reaches_active_users_only(self):
+        from core.broadcast import start_broadcast
+        from core.contest_models import BotUser, Broadcast
+
+        BotUser.objects.create(telegram_id=10)
+        BotUser.objects.create(telegram_id=11)
+        BotUser.objects.create(telegram_id=12, is_blocked=True)
+        b = Broadcast.objects.create(text="<b>Yangilik!</b>")
+        with mock.patch("core.broadcast.time.sleep"):
+            self.assertTrue(start_broadcast(b.pk, background=False))
+            self.assertFalse(start_broadcast(b.pk, background=False))  # ikkinchi marta yuborilmaydi
+        b.refresh_from_db()
+        self.assertEqual((b.status, b.total, b.sent, b.failed), ("done", 2, 2, 0))
+        self.assertEqual(sorted(m["chat_id"] for m in self.bot.sent), [10, 11])
 
     def test_webhook_rejects_wrong_secret(self):
         self.assertEqual(self.update(self.text(1, "/start"), secret="wrong").status_code, 403)
@@ -215,6 +271,29 @@ class AdminContestPagesTests(TestCase):
         self.assertContains(response, "Azizbek")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get(reverse("admin:core_referral_changelist")).status_code, 200)
+
+    @override_settings(TELEGRAM_BOT_TOKEN="1:T")
+    def test_inbox_reply_and_broadcast_pages(self):
+        from core.contest_models import BotUser, InboxMessage
+
+        user = BotUser.objects.create(telegram_id=77, first_name="Ali")
+        msg = InboxMessage.objects.create(user=user, text="Salom, savolim bor")
+        self.assertContains(self.client.get(reverse("admin:index")), "Kelgan xabarlar")
+        self.assertContains(self.client.get(reverse("admin:core_inboxmessage_changelist")), "Javob kutmoqda")
+
+        bot = FakeBot()
+        with mock.patch("core.telegram_api.requests.post", side_effect=bot):
+            response = self.client.post(reverse("admin:core_inboxmessage_change", args=[msg.pk]),
+                                        {"reply_text": "Ertaga javob beramiz"})
+        self.assertEqual(response.status_code, 302)
+        msg.refresh_from_db()
+        self.assertIsNotNone(msg.replied_at)
+        self.assertEqual(bot.sent[-1]["chat_id"], 77)
+        self.assertIn("Ertaga javob beramiz", bot.sent[-1]["text"])
+
+        page = self.client.get(reverse("admin:core_broadcast_add"))
+        self.assertContains(page, "<b>1</b> ta faol obunachiga")
+        self.assertEqual(self.client.get(reverse("admin:core_botuser_changelist")).status_code, 200)
 
 
 class PostAdminTests(TestCase):

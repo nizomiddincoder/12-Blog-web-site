@@ -20,7 +20,7 @@ from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseNotFou
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from .contest_models import Contest, Participant, Referral
+from .contest_models import BotUser, Contest, InboxMessage, Participant, Referral
 from .telegram_api import PublishError, call
 
 log = logging.getLogger("core.contest")
@@ -55,6 +55,28 @@ PROMO_POST = (
 TYPING_SECONDS = 1.5
 SHARE_TEXT ="🎁 1 oylik Claude Pro yutib ol va AI bilan pul ishlashni o'rgan! Qo'shil 👇"
 
+# Ro'yxatdan o'tganlar uchun doimiy menyu (yozish maydoni ostidagi tugmalar)
+BTN_STATS = "📊 Natijam"
+BTN_TOP = "🏆 Reyting"
+BTN_LINK = "🔗 Taklif havolam"
+BTN_ABOUT = "ℹ️ Konkurs haqida"
+BTN_ASK = "✍️ Savol berish"
+MENU_KB = {
+    "keyboard": [[{"text": BTN_STATS}, {"text": BTN_TOP}],
+                 [{"text": BTN_LINK}, {"text": BTN_ABOUT}],
+                 [{"text": BTN_ASK}]],
+    "resize_keyboard": True, "is_persistent": True,
+}
+# Menyudagi "/" buyruqlari (telegram_webhook buyrug'i Telegram'ga ro'yxatdan o'tkazadi)
+COMMANDS = {"/natijam": BTN_STATS, "/reyting": BTN_TOP, "/havolam": BTN_LINK, "/konkurs": BTN_ABOUT}
+BOT_COMMANDS = [
+    {"command": "start", "description": "Boshlash / menyu"},
+    {"command": "natijam", "description": "Nechta odam qo'shdim"},
+    {"command": "reyting", "description": "Eng ko'p taklif qilganlar"},
+    {"command": "havolam", "description": "Taklif havolam va post"},
+    {"command": "konkurs", "description": "Konkurs haqida"},
+]
+
 
 # --------------------------------------------------------------------------- #
 #  Telegram yordamchilari
@@ -75,7 +97,15 @@ def send(chat_id, text, markup=None, as_html=False):
         return call("sendMessage", data=data)
     except PublishError as exc:  # foydalanuvchi botni bloklagan bo'lishi mumkin — webhook buzilmasin
         log.warning("Xabar yuborilmadi (%s): %s", chat_id, exc)
+        if is_blocked_error(exc):
+            BotUser.objects.filter(telegram_id=chat_id).update(is_blocked=True)
         return None
+
+
+def is_blocked_error(exc):
+    """Foydalanuvchi botni bloklagan yoki akkaunti o'chirilgan (qayta urinish befoyda)."""
+    text = str(exc).lower()
+    return "blocked" in text or "deactivated" in text or "chat not found" in text
 
 
 def show_typing(chat_id, seconds=TYPING_SECONDS):
@@ -149,6 +179,7 @@ def handle_message(msg):
     user = msg.get("from") or {}
     chat_id = msg["chat"]["id"]
     text = (msg.get("text") or "").strip()
+    bot_user = BotUser.touch(user)
 
     if text.startswith("/start"):
         parts = text.split(maxsplit=1)
@@ -156,7 +187,7 @@ def handle_message(msg):
 
     contest = Contest.active()
     if not contest:
-        return send(chat_id, "Hozir faol konkurs yo'q.", REMOVE_KB)
+        return save_inbox(bot_user, msg, chat_id, REMOVE_KB)
     p = Participant.objects.filter(contest=contest, telegram_id=user.get("id")).first()
     if not p:
         return send(chat_id, "Ro'yxatdan o'tish uchun /start bosing.")
@@ -179,11 +210,88 @@ def handle_message(msg):
             p.phone = normalize_phone(contact.get("phone_number"))
             p.state = Participant.State.DONE
             p.save(update_fields=["phone", "state"])
-            return complete(p)
+            return complete(p, with_menu=True)
         return send(chat_id, "Telefon raqamini faqat pastdagi tugma orqali yuborish mumkin.", PHONE_KB)
 
-    # DONE: qayta yozgan odamga havolalarni eslatamiz
-    return complete(p)
+    # DONE: menyu tugmalari, qolgan har qanday xabar — adminga
+    action = COMMANDS.get(text.split("@")[0].lower(), text)
+    if action == BTN_STATS:
+        return send(chat_id, stats_text(p), MENU_KB, as_html=True)
+    if action == BTN_TOP:
+        return send(chat_id, top_text(p), MENU_KB, as_html=True)
+    if action == BTN_LINK:
+        return complete(p)
+    if action == BTN_ABOUT:
+        return send(chat_id, about_text(contest), MENU_KB, as_html=True)
+    if action == BTN_ASK:
+        return send(chat_id, "Savolingiz yoki fikringizni shu yerga yozib yuboring — admin javob beradi. ✍️", MENU_KB)
+    return save_inbox(bot_user, msg, chat_id, MENU_KB)
+
+
+def save_inbox(bot_user, msg, chat_id, markup):
+    """Obunachi yozgan xabarni admin uchun saqlaydi (admin saytdan javob beradi)."""
+    text = (msg.get("text") or msg.get("caption") or "").strip()
+    if not text:
+        text = "[matnsiz xabar: rasm, video, ovozli xabar yoki fayl]"
+    if bot_user:
+        InboxMessage.objects.create(user=bot_user, text=text[:4000])
+    return send(chat_id, "✅ Xabaringiz adminga yetkazildi. Javob shu yerga keladi.", markup)
+
+
+def referral_count(p):
+    return p.referrals.filter(is_active=True).count()
+
+
+def ranking(contest):
+    """Ro'yxatdan o'tganlar, kanalga qo'shgan odamlari soni bo'yicha (tenglikda — kim oldin qo'shilgan)."""
+    from django.db.models import Count, Q
+
+    return (
+        Participant.objects.filter(contest=contest, state=Participant.State.DONE)
+        .annotate(n=Count("referrals", filter=Q(referrals__is_active=True), distinct=True))
+        .order_by("-n", "created_at")
+    )
+
+
+def short_name(p):
+    last = f" {p.last_name[:1]}." if p.last_name else ""
+    return (p.first_name or p.username or "Ishtirokchi") + last
+
+
+def stats_text(p):
+    count = referral_count(p)
+    rows = list(ranking(p.contest).values_list("pk", "n"))
+    place = next((i for i, (pk, _) in enumerate(rows, start=1) if pk == p.pk), len(rows))
+    lines = [
+        f"👤 {html.escape(p.full_name or short_name(p))}",
+        f"✅ Kanalga qo'shganlaringiz: <b>{count}</b> ta",
+        f"🏆 Reytingdagi o'rningiz: <b>{place}</b> / {len(rows)}" if count else "🏆 Reytingga kirish uchun kamida 1 do'stingizni taklif qiling.",
+    ]
+    if place > 1 and count:
+        gap = rows[place - 2][1] - count + 1
+        lines.append(f"⬆️ Bir pog'ona ko'tarilish uchun yana {gap} ta odam kerak.")
+    return "\n".join(lines)
+
+
+def top_text(p, limit=10):
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    rows = [x for x in ranking(p.contest)[:limit] if x.n > 0]
+    if not rows:
+        return "Hali hech kim do'st taklif qilmagan — birinchi bo'ling! 🔗 Taklif havolam tugmasini bosing."
+    lines = ["🏆 <b>Eng ko'p taklif qilganlar</b>\n"]
+    for i, x in enumerate(rows, start=1):
+        me = " ← siz" if x.pk == p.pk else ""
+        lines.append(f"{medals.get(i, f'{i}.')} {html.escape(short_name(x))} — {x.n} ta{me}")
+    return "\n".join(lines)
+
+
+def about_text(contest):
+    parts = [f"ℹ️ <b>{html.escape(contest.name)}</b>"]
+    if contest.description:
+        parts.append(html.escape(contest.description))
+    if contest.ends_at:
+        parts.append(f"⏳ Tugash vaqti: {timezone.localtime(contest.ends_at):%d.%m.%Y %H:%M}")
+    return "\n\n".join(parts)
 
 
 def start(user, chat_id, param):
@@ -201,7 +309,8 @@ def start(user, chat_id, param):
             p.save(update_fields=["referred_by"])
 
     if p.state == Participant.State.DONE:
-        return complete(p)
+        return send(chat_id, "👋 Xush kelibsiz! Natijangiz, reyting va taklif havolangiz — pastdagi tugmalarda.\n"
+                             "Savol bo'lsa, shu yerga yozing — admin javob beradi.", MENU_KB)
 
     if p.state == Participant.State.CONSENT:
         intro = contest.description or f"{contest.name} konkursiga xush kelibsiz!"
@@ -216,6 +325,7 @@ def handle_callback(cq):
     answer_callback(cq.get("id"))
     chat_id = (cq.get("message") or {}).get("chat", {}).get("id")
     user = cq.get("from") or {}
+    BotUser.touch(user)
     contest = Contest.active()
     p = Participant.objects.filter(contest=contest, telegram_id=user.get("id")).first() if contest else None
     if not p or chat_id is None:
@@ -231,11 +341,12 @@ def handle_callback(cq):
     send(chat_id, "Rozilik bermaganingiz uchun konkursda ishtirok etolmaysiz. Fikringiz o'zgarsa — /start.")
 
 
-def complete(p):
-    """Ro'yxatdan o'tgan ishtirokchiga bitta xabar: reklama posti + tugmalar.
+def complete(p, with_menu=False):
+    """Reklama posti + tugmalar: "Kanalga qo'shilish" (taklif qilgan odamning kanal havolasi — referal shu
+    orqali sanaladi) va "Do'stlarga yuborish" (shaxsiy referal havola bilan ulashish oynasi).
 
-    Tugmalar: "Kanalga qo'shilish" (taklif qilgan odamning kanal havolasi — referal shu orqali sanaladi)
-    va "Do'stlarga yuborish" (shaxsiy referal havola bilan ulashish oynasi).
+    with_menu: ro'yxatdan endi o'tganda postdan keyin menyu tugmalari bilan qisqa xabar ham yuboriladi
+    (Telegram bitta xabarga ham post tugmalarini, ham menyu tugmalarini qo'yishga ruxsat bermaydi).
     """
     try:
         channel_link = invite_link_for(p.referred_by or p)
@@ -251,8 +362,12 @@ def complete(p):
         return send(p.telegram_id, "Ro'yxatdan o'tdingiz! 🎉 Havolalar hozir tayyor emas — birozdan so'ng /start bosing.",
                     REMOVE_KB)
     show_typing(p.telegram_id)
-    return send(p.telegram_id, PROMO_POST.format(link=html.escape(personal_link, quote=True)),
-                promo_keyboard(personal_link, channel_link), as_html=True)
+    result = send(p.telegram_id, PROMO_POST.format(link=html.escape(personal_link, quote=True)),
+                  promo_keyboard(personal_link, channel_link), as_html=True)
+    if with_menu:
+        send(p.telegram_id, "👇 Natijangiz, reyting va taklif havolangiz — pastdagi tugmalarda.\n"
+                            "Savol bo'lsa, shu yerga yozing — admin javob beradi.", MENU_KB)
+    return result
 
 
 def promo_keyboard(personal_link, channel_link=""):
@@ -266,6 +381,12 @@ def promo_keyboard(personal_link, channel_link=""):
 
 
 def handle_chat_member(cm):
+    member = cm.get("new_chat_member") or {}
+    old_status, new_status = (cm.get("old_chat_member") or {}).get("status"), member.get("status")
+    user = member.get("user") or {}
+    if new_status in LEFT and old_status in JOINED:
+        # Chiqish xabarida Telegram taklif havolasini yubormaydi — referalni odamning ID si bo'yicha topamiz
+        return handle_left(user)
     link = (cm.get("invite_link") or {}).get("invite_link")
     if not link:
         return  # faqat taklif havolasi orqali qo'shilganlar hisobga olinadi
@@ -274,25 +395,34 @@ def handle_chat_member(cm):
         return
     if (cm.get("chat") or {}).get("id") is None:
         return
-    member = cm.get("new_chat_member") or {}
-    old_status, new_status = cm.get("old_chat_member", {}).get("status"), member.get("status")
-    user = member.get("user") or {}
     if user.get("id") == referrer.telegram_id:
         return  # o'zini o'zi taklif qilish
 
     if new_status in JOINED and old_status in LEFT + (None,):
         name = " ".join(p for p in (user.get("first_name"), user.get("last_name")) if p) or str(user.get("id"))
-        _, created = Referral.objects.get_or_create(
+        ref, created = Referral.objects.get_or_create(
             contest=referrer.contest, joined_telegram_id=user.get("id"),
             defaults={"referrer": referrer, "joined_name": name[:200]},
         )
+        if not created and not ref.is_active and ref.referrer_id == referrer.pk:
+            ref.is_active, ref.left_at = True, None  # chiqib, yana shu havola orqali qaytdi
+            ref.save(update_fields=["is_active", "left_at"])
+            created = True
         if created:
-            count = referrer.referrals.filter(is_active=True).count()
-            send(referrer.telegram_id, f"🎉 {name} kanalga qo'shildi!\nSizning hisobingiz: {count} ta odam.")
-    elif new_status in LEFT and old_status in JOINED:
-        Referral.objects.filter(contest=referrer.contest, joined_telegram_id=user.get("id")).update(
-            is_active=False, left_at=timezone.now(),
-        )
+            count = referral_count(referrer)
+            send(referrer.telegram_id, f"🎉 {name} kanalga qo'shildi!\nSizning hisobingiz: {count} ta odam.", MENU_KB)
+
+
+def handle_left(user):
+    """Kanaldan chiqqan odam — uni taklif qilganlarning hisobi kamayadi va ularga xabar boradi."""
+    refs = Referral.objects.filter(joined_telegram_id=user.get("id"), is_active=True).select_related("referrer")
+    for ref in refs:
+        ref.is_active, ref.left_at = False, timezone.now()
+        ref.save(update_fields=["is_active", "left_at"])
+        name = ref.joined_name or " ".join(
+            p for p in (user.get("first_name"), user.get("last_name")) if p) or str(user.get("id"))
+        send(ref.referrer.telegram_id,
+             f"😔 {name} kanaldan chiqdi.\nSizning hisobingiz: {referral_count(ref.referrer)} ta odam.", MENU_KB)
 
 
 def _int(value):

@@ -18,6 +18,7 @@ NAV_GROUPS = [
     ("content", "Kontent", "bi-journal-richtext",
      ["Post", "Project", "Experience", "Service", "Testimonial", "FAQ", "Stat", "Company"]),
     ("contest", "Telegram konkurs", "bi-trophy", ["Contest", "Participant", "Referral"]),
+    ("bot", "Telegram bot", "bi-robot", ["InboxMessage", "Broadcast", "BotUser"]),
     ("site", "Sayt", "bi-sliders", ["SiteSettings"]),
     ("users", "Foydalanuvchilar", "bi-people-fill", ["User", "Group"]),
 ]
@@ -26,6 +27,7 @@ NAV_ICONS = {
     "Service": "bi-grid", "Testimonial": "bi-chat-quote", "FAQ": "bi-question-circle",
     "Stat": "bi-123", "Company": "bi-building", "Contest": "bi-trophy", "Participant": "bi-people",
     "Referral": "bi-diagram-3", "SiteSettings": "bi-gear", "User": "bi-person", "Group": "bi-shield",
+    "InboxMessage": "bi-chat-dots", "Broadcast": "bi-megaphone", "BotUser": "bi-person-lines-fill",
 }
 # Yon menyuda qisqa yorliqlar (to'liq nomlar sahifa sarlavhalarida qoladi)
 NAV_LABELS = {
@@ -33,9 +35,11 @@ NAV_LABELS = {
     "Testimonial": "Fikr-mulohazalar", "FAQ": "Savol-javoblar", "Stat": "Raqamlar", "Company": "Hamkor kompaniyalar",
     "Contest": "Konkurslar", "Participant": "Ishtirokchilar", "Referral": "Referallar",
     "SiteSettings": "Sayt sozlamalari", "User": "Foydalanuvchilar", "Group": "Guruhlar",
+    "InboxMessage": "Kelgan xabarlar", "Broadcast": "Rassilka", "BotUser": "Obunachilar",
 }
 NAV_FAVICONS = {
     "Contest": ["telegram"], "Participant": ["telegram"], "Referral": ["telegram"],
+    "InboxMessage": ["telegram"], "Broadcast": ["telegram"], "BotUser": ["telegram"],
 }
 
 

@@ -112,3 +112,93 @@ class Referral(models.Model):
 
     def __str__(self):
         return f"{self.referrer} → {self.joined_name or self.joined_telegram_id}"
+
+
+class BotUser(models.Model):
+    """Botga yozgan har bir odam (konkursdan qat'i nazar) — rassilka shu ro'yxatga yuboriladi."""
+
+    telegram_id = models.BigIntegerField("Telegram ID", unique=True)
+    username = models.CharField("Telegram username", max_length=64, blank=True)
+    first_name = models.CharField("Ism", max_length=120, blank=True)
+    last_name = models.CharField("Familiya", max_length=120, blank=True)
+    is_blocked = models.BooleanField(
+        "Botni bloklagan", default=False, help_text="Bloklagan odamlarga rassilka yuborilmaydi.",
+    )
+    created_at = models.DateTimeField("Birinchi marta", auto_now_add=True)
+    last_seen = models.DateTimeField("Oxirgi faollik", default=timezone.now)
+
+    class Meta:
+        verbose_name = "Bot obunachisi"
+        verbose_name_plural = "Bot obunachilari"
+        ordering = ["-last_seen"]
+
+    def __str__(self):
+        name = " ".join(p for p in (self.first_name, self.last_name) if p)
+        return name or (f"@{self.username}" if self.username else str(self.telegram_id))
+
+    @classmethod
+    def touch(cls, user):
+        """Telegram `from` obyektidan foydalanuvchini yaratadi/yangilaydi."""
+        if not user or not user.get("id"):
+            return None
+        obj, _ = cls.objects.update_or_create(
+            telegram_id=user["id"],
+            defaults={
+                "username": (user.get("username") or "")[:64],
+                "first_name": (user.get("first_name") or "")[:120],
+                "last_name": (user.get("last_name") or "")[:120],
+                "is_blocked": False,
+                "last_seen": timezone.now(),
+            },
+        )
+        return obj
+
+
+class InboxMessage(models.Model):
+    """Obunachi botga yozgan xabar va admin javobi."""
+
+    user = models.ForeignKey(BotUser, on_delete=models.CASCADE, related_name="messages", verbose_name="Kimdan")
+    text = models.TextField("Xabar")
+    created_at = models.DateTimeField("Kelgan vaqt", auto_now_add=True)
+    reply_text = models.TextField(
+        "Javob", blank=True,
+        help_text="Javobni yozib saqlang — bot uni darhol shu odamga yuboradi.",
+    )
+    replied_at = models.DateTimeField("Javob yuborilgan", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Kelgan xabar"
+        verbose_name_plural = "Kelgan xabarlar"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.user}: {self.text[:40]}"
+
+
+class Broadcast(models.Model):
+    """Barcha bot obunachilariga yuboriladigan xabar (rassilka)."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Qoralama"
+        SENDING = "sending", "Yuborilmoqda"
+        DONE = "done", "Yuborildi"
+
+    text = models.TextField(
+        "Xabar matni",
+        help_text="HTML belgilari ishlaydi: <b>qalin</b>, <i>kursiv</i>, <a href=\"https://...\">havola</a>.",
+    )
+    status = models.CharField("Holat", max_length=10, choices=Status.choices, default=Status.DRAFT)
+    total = models.PositiveIntegerField("Jami", default=0)
+    sent = models.PositiveIntegerField("Yetkazildi", default=0)
+    failed = models.PositiveIntegerField("Yetkazilmadi", default=0)
+    created_at = models.DateTimeField("Yaratilgan", auto_now_add=True)
+    started_at = models.DateTimeField("Boshlangan", null=True, blank=True)
+    finished_at = models.DateTimeField("Tugagan", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Rassilka"
+        verbose_name_plural = "Rassilkalar"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.text[:60]

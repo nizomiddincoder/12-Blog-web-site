@@ -1,3 +1,4 @@
+import json
 import re
 
 from django.conf import settings
@@ -51,6 +52,10 @@ class Command(BaseCommand):
                 "secret_token": secret,
                 "allowed_updates": '["message","callback_query","chat_member"]',
             })
+            # "/" menyusidagi buyruqlar (natijam, reyting, ...)
+            from core.telegram_contest import BOT_COMMANDS
+
+            call("setMyCommands", data={"commands": json.dumps(BOT_COMMANDS)})
             me = call("getMe")
             self.stdout.write(f"Webhook o'rnatildi: {url} (bot: @{me.get('username', '?')})")
             self.stdout.write("Eslatma: bot kanalda admin bo'lishi va 'taklif havolalarini yaratish' huquqiga ega bo'lishi kerak.")

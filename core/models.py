@@ -342,7 +342,7 @@ class PostQuerySet(models.QuerySet):
         return self.filter(is_published=True, published_at__lte=timezone.now())
 
 
-from .contest_models import Contest, Participant, Referral  # noqa: E402,F401  (Telegram konkursi)
+from .contest_models import BotUser, Broadcast, Contest, InboxMessage, Participant, Referral  # noqa: E402,F401  (Telegram konkursi)
 
 
 class Post(models.Model):

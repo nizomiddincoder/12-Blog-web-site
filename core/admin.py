@@ -1,11 +1,13 @@
-﻿from django import forms
-from django.contrib import admin
+from django import forms
+from django.contrib import admin, messages
 from django.db.models import Count, Max, Q
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
-from .contest_models import Contest, Participant, Referral
+from .broadcast import recipients, start_broadcast
+from .contest_models import BotUser, Broadcast, Contest, InboxMessage, Participant, Referral
 from .favicons import favicon_img, host_of
 from .media_utils import MEDIA_EXTENSIONS, extension
 from .models import (
@@ -21,6 +23,7 @@ from .models import (
     Stat,
     Testimonial,
 )
+from .telegram_api import PublishError, call
 
 
 # --------------------------------------------------------------------------- #
@@ -385,3 +388,159 @@ class ReferralAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+# --------------------------------------------------------------------------- #
+#  Telegram bot: obunachilar, kelgan xabarlar (javob berish) va rassilka
+# --------------------------------------------------------------------------- #
+def _pill(tone, label):
+    return format_html('<span class="ds-pill ds-pill--{}">{}</span>', tone, label)
+
+
+@admin.register(BotUser)
+class BotUserAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "username", "telegram_id", "blocked_state", "messages_count", "last_seen")
+    list_filter = ("is_blocked",)
+    search_fields = ("first_name", "last_name", "username", "telegram_id")
+    readonly_fields = ("telegram_id", "username", "first_name", "last_name", "is_blocked", "created_at", "last_seen")
+    fields = readonly_fields
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_messages=Count("messages"))
+
+    @admin.display(description="Holat", ordering="is_blocked")
+    def blocked_state(self, obj):
+        return _pill("muted", "Bloklagan") if obj.is_blocked else _pill("success", "Faol")
+
+    @admin.display(description="Xabarlari", ordering="_messages")
+    def messages_count(self, obj):
+        return obj._messages
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(InboxMessage)
+class InboxMessageAdmin(admin.ModelAdmin):
+    list_display = ("user", "short_text", "created_at", "reply_state")
+    list_select_related = ("user",)
+    list_filter = (("replied_at", admin.EmptyFieldListFilter),)
+    search_fields = ("text", "reply_text", "user__first_name", "user__last_name", "user__username")
+    fields = ("user", "history", "text", "reply_text", "replied_at")
+
+    def get_readonly_fields(self, request, obj=None):
+        ro = ["user", "history", "text", "replied_at"]
+        if obj and obj.replied_at:
+            ro.append("reply_text")  # javob allaqachon yuborilgan
+        return ro
+
+    @admin.display(description="Xabar")
+    def short_text(self, obj):
+        return obj.text if len(obj.text) <= 80 else obj.text[:80] + "…"
+
+    @admin.display(description="Javob", ordering="replied_at")
+    def reply_state(self, obj):
+        return _pill("success", "Javob berilgan") if obj.replied_at else _pill("process", "Javob kutmoqda")
+
+    @admin.display(description="Suhbat tarixi (oxirgi 10 ta)")
+    def history(self, obj):
+        if not obj or not obj.pk:
+            return "—"
+        items = list(obj.user.messages.exclude(pk=obj.pk).order_by("-created_at")[:10])[::-1]
+        if not items:
+            return "Bu odamdan boshqa xabar yo'q."
+        rows = format_html_join(
+            "", "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+            ((timezone.localtime(m.created_at).strftime("%d.%m %H:%M"), m.text, m.reply_text or "—") for m in items),
+        )
+        return format_html(
+            '<table class="ds-table"><thead><tr><th>Vaqt</th><th>Xabar</th><th>Javob</th></tr></thead>'
+            "<tbody>{}</tbody></table>", rows,
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        reply = (obj.reply_text or "").strip()
+        if not reply or obj.replied_at:
+            return
+        try:
+            call("sendMessage", data={"chat_id": obj.user.telegram_id, "text": f"💬 Admin javobi:\n\n{reply}"})
+        except PublishError as exc:
+            messages.error(request, f"Javob yuborilmadi: {exc}")
+            return
+        obj.replied_at = timezone.now()
+        obj.save(update_fields=["replied_at"])
+        messages.success(request, f"Javob {obj.user} ga yuborildi.")
+
+
+class BroadcastForm(forms.ModelForm):
+    send_now = forms.BooleanField(
+        label="Saqlagach darhol yuborish", required=False,
+        help_text="Belgilasangiz, xabar barcha faol bot obunachilariga yuboriladi. Bu amalni qaytarib bo'lmaydi.",
+    )
+
+    class Meta:
+        model = Broadcast
+        fields = ("text",)
+        widgets = {"text": forms.Textarea(attrs={"rows": 10})}
+
+
+@admin.register(Broadcast)
+class BroadcastAdmin(admin.ModelAdmin):
+    form = BroadcastForm
+    list_display = ("__str__", "status_pill", "progress", "created_at", "finished_at")
+    actions = ("send_selected",)
+
+    def get_fieldsets(self, request, obj=None):
+        info = ("status", "total", "sent", "failed", "started_at", "finished_at")
+        if obj and obj.status != Broadcast.Status.DRAFT:
+            return ((None, {"fields": ("text",)}), ("Natija", {"fields": info}))
+        return (
+            (None, {
+                "fields": ("text", "send_now"),
+                "description": f"Hozir xabar <b>{recipients().count()}</b> ta faol obunachiga boradi "
+                               "(botni bloklaganlar hisobga olinmaydi).",
+            }),
+        ) + ((("Natija", {"fields": info}),) if obj else ())
+
+    def get_readonly_fields(self, request, obj=None):
+        info = ["status", "total", "sent", "failed", "started_at", "finished_at"]
+        if obj and obj.status != Broadcast.Status.DRAFT:
+            return ["text"] + info  # yuborilgan xabarni o'zgartirib bo'lmaydi
+        return info
+
+    @admin.display(description="Holat", ordering="status")
+    def status_pill(self, obj):
+        tone = {"draft": "muted", "sending": "process", "done": "success"}[obj.status]
+        return _pill(tone, obj.get_status_display())
+
+    @admin.display(description="Yetkazildi")
+    def progress(self, obj):
+        if obj.status == Broadcast.Status.DRAFT:
+            return "—"
+        extra = f", {obj.failed} ta yetkazilmadi" if obj.failed else ""
+        return f"{obj.sent} / {obj.total}{extra}"
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if form.cleaned_data.get("send_now"):
+            self._start(request, obj)
+
+    @admin.action(description="Tanlangan qoralamalarni yuborish")
+    def send_selected(self, request, queryset):
+        for obj in queryset.filter(status=Broadcast.Status.DRAFT):
+            self._start(request, obj)
+
+    def _start(self, request, obj):
+        if start_broadcast(obj.pk):
+            obj.refresh_from_db()
+            messages.success(request, f"Rassilka boshlandi: {obj.total} ta obunachiga yuborilmoqda. "
+                                      "Natijani shu sahifani yangilab kuzating.")
+        else:
+            messages.warning(request, "Bu rassilka allaqachon yuborilgan.")

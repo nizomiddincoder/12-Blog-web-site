@@ -1,5 +1,4 @@
-"""Serverda (Railway) ishga tushirish: migratsiya → static → admin (birinchi marta) → gunicorn
-→ rejalashtirilgan postlar uchun fon jarayoni."""
+"""Serverda (Railway) ishga tushirish: migratsiya → static → admin (birinchi marta) → gunicorn."""
 import os
 import subprocess
 import sys
@@ -29,7 +28,6 @@ def main():
         if not get_user_model().objects.filter(username=os.environ["DJANGO_SUPERUSER_USERNAME"]).exists():
             manage("createsuperuser", "--noinput")
 
-    # Rejalashtirish (postlar, statistika) gunicorn ichidagi oqimda ishlaydi — gunicorn.conf.py ga qarang.
     os.execvp(sys.executable, [
         sys.executable, "-m", "gunicorn", "config.wsgi:application",
         "-c", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gunicorn.conf.py"),

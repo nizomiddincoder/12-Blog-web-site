@@ -2,8 +2,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.urls import reverse
 
-from core.publishers import PublishError
-from core.publishers.telegram import call
+from core.telegram_api import PublishError, call
 
 
 class Command(BaseCommand):

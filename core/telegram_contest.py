@@ -18,8 +18,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from .contest_models import Contest, Participant, Referral
-from .publishers.base import PublishError
-from .publishers.telegram import call
+from .telegram_api import PublishError, call
 
 log = logging.getLogger("core.contest")
 

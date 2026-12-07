@@ -1,4 +1,4 @@
-"""Loyiha sozlamalari. Maxfiy qiymatlar .env faylidan o'qiladi (.env.example ga qarang)."""
+﻿"""Loyiha sozlamalari. Maxfiy qiymatlar .env faylidan o'qiladi (.env.example ga qarang)."""
 import os
 import shutil
 from pathlib import Path
@@ -139,33 +139,19 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Sayt ---
 SITE_URL = (os.getenv("SITE_URL") or (f"https://{RAILWAY_PUBLIC_DOMAIN}" if RAILWAY_PUBLIC_DOMAIN else "")).rstrip("/")
-ADMIN_URL = clean_env("ADMIN_URL", "admin/").strip("/") + "/"
+_admin_raw = clean_env("ADMIN_URL", "admin/")
+if "://" in _admin_raw:  # to'liq manzil berilsa (https://domen/boshqaruv/) — faqat yo'l qismini olamiz
+    from urllib.parse import urlparse
 
-# --- LinkedIn (shaxsiy profil) ---
-LINKEDIN_CLIENT_ID = clean_env("LINKEDIN_CLIENT_ID")
-LINKEDIN_CLIENT_SECRET = clean_env("LINKEDIN_CLIENT_SECRET")
-# LinkedIn API versiyasi (YYYYMM). Versiyalar ~1 yil ishlaydi; xato bersa yangirog'ini yozing.
-LINKEDIN_API_VERSION = os.getenv("LINKEDIN_API_VERSION", "202607").strip()
+    _admin_raw = urlparse(_admin_raw).path
+ADMIN_URL = _admin_raw.strip("/") + "/"
 
-# --- Instagram (Business akkaunt) ---
-INSTAGRAM_APP_ID = clean_env("INSTAGRAM_APP_ID")
-INSTAGRAM_APP_SECRET = clean_env("INSTAGRAM_APP_SECRET")
-INSTAGRAM_API_VERSION = os.getenv("INSTAGRAM_API_VERSION", "v25.0").strip()
-# Make natijalarini (post ID lari) qabul qilish uchun maxfiy kalit. Make shu kalitni sarlavhada yuboradi.
-MAKE_RESULT_SECRET = clean_env("MAKE_RESULT_SECRET")
-
-# Make.com orqali yuborish: berilsa, Instagram postlari shu webhook'ga ketadi (Meta ilovasi kerak emas).
-MAKE_INSTAGRAM_WEBHOOK_URL = os.getenv("MAKE_INSTAGRAM_WEBHOOK_URL", "").strip()
-
-# --- Telegram ---
+# --- Telegram (faqat konkurs boti uchun) ---
 TELEGRAM_BOT_TOKEN = clean_env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHANNEL_ID = clean_env("TELEGRAM_CHANNEL_ID")
 TELEGRAM_API_BASE = os.getenv("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
-# Rasmiy Bot API orqali bot 50 MB gacha fayl yubora oladi. O'z Bot API serveringiz bo'lsa — 2000 gacha.
-TELEGRAM_MAX_UPLOAD_MB = int(os.getenv("TELEGRAM_MAX_UPLOAD_MB", "50"))
 # Bot webhook'ini himoyalash uchun maxfiy satr (bo'sh bo'lsa, webhook o'chiq turadi)
 TELEGRAM_WEBHOOK_SECRET = clean_env("TELEGRAM_WEBHOOK_SECRET")
-
 # Video o'lchamlarini aniqlash uchun (ixtiyoriy). Topilmasa — video baribir ishlaydi.
 FFPROBE_PATH = os.getenv("FFPROBE_PATH") or shutil.which("ffprobe")
 
@@ -178,5 +164,5 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
-    "loggers": {"core": {"handlers": ["console"], "level": "INFO"}, "core.publishers": {"level": "INFO"}},
+    "loggers": {"core": {"handlers": ["console"], "level": "INFO"}},
 }

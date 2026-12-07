@@ -25,15 +25,6 @@ def _delete_file(field_file):
 def _on_delete(sender, instance, **kwargs):
     for name in FILE_FIELDS[sender]:
         _delete_file(getattr(instance, name))
-    if sender is PostMedia:  # Instagram uchun yasalgan JPEG nusxalar
-        storage = instance.file.storage
-        try:
-            _, files = storage.listdir("instagram")
-        except (FileNotFoundError, NotImplementedError, OSError):
-            return
-        for name in files:
-            if name.startswith(f"{instance.pk}-"):
-                storage.delete(f"instagram/{name}")
 
 
 def _on_replace(sender, instance, **kwargs):

@@ -1,4 +1,4 @@
-import os
+﻿import os
 
 from django.core.validators import FileExtensionValidator
 from django.db import models
@@ -18,10 +18,6 @@ from .media_utils import (
 #  Sayt sozlamalari (yagona yozuv)
 # --------------------------------------------------------------------------- #
 class SiteSettings(models.Model):
-    class TelegramMediaMode(models.TextChoices):
-        ORIGINAL = "original", "Asl sifatda (rasmlar fayl sifatida yuboriladi)"
-        COMPRESSED = "compressed", "Oddiy rasm (Telegram rasmni siqadi)"
-
     # Asosiy
     full_name = models.CharField("Ism familiya", max_length=120, default="Ism Familiya")
     headline = models.CharField(
@@ -63,20 +59,6 @@ class SiteSettings(models.Model):
     youtube_url = models.URLField("YouTube", blank=True)
     facebook_url = models.URLField("Facebook", blank=True)
     x_url = models.URLField("X (Twitter)", blank=True)
-
-    # Telegram
-    telegram_media_mode = models.CharField(
-        "Telegramga rasm yuborish usuli", max_length=20,
-        choices=TelegramMediaMode.choices, default=TelegramMediaMode.ORIGINAL,
-        help_text=(
-            "Telegram 'rasm' sifatida yuborilgan suratlarni doim siqadi. Asl sifat kerak bo'lsa — "
-            "'Asl sifatda' tanlang (rasm fayl ko'rinishida chiqadi). Videolar har ikki holatda ham siqilmaydi."
-        ),
-    )
-    add_site_link = models.BooleanField(
-        "Ijtimoiy tarmoqdagi postlarga saytdagi havolani qo'shish", default=True,
-        help_text="Faqat SITE_URL ko'rsatilgan bo'lsa ishlaydi (Railway'da avtomatik)",
-    )
 
     # Yakuniy chaqiriq
     cta_title = models.CharField("Pastdagi chaqiriq sarlavhasi", max_length=160, default="Birga ishlaymizmi?")
@@ -360,14 +342,7 @@ class PostQuerySet(models.QuerySet):
         return self.filter(is_published=True, published_at__lte=timezone.now())
 
 
-from .stats_models import PostStat, StatSnapshot  # noqa: E402,F401  (migratsiya va admin uchun)
 from .contest_models import Contest, Participant, Referral  # noqa: E402,F401  (Telegram konkursi)
-
-
-class Platform(models.TextChoices):
-    TELEGRAM = "telegram", "Telegram"
-    LINKEDIN = "linkedin", "LinkedIn"
-    INSTAGRAM = "instagram", "Instagram"
 
 
 class Post(models.Model):
@@ -380,12 +355,6 @@ class Post(models.Model):
         "E'lon vaqti", default=timezone.now,
         help_text="Kelajakdagi vaqt qo'ysangiz, post o'sha vaqtda chiqadi (README: rejalashtirilgan postlar)",
     )
-    send_to_telegram = models.BooleanField("Telegram kanalga", default=True)
-    send_to_linkedin = models.BooleanField("LinkedIn'ga", default=True)
-    send_to_instagram = models.BooleanField(
-        "Instagram'ga", default=True, help_text="Instagram faqat rasm yoki videoli postlarni qabul qiladi",
-    )
-
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -416,9 +385,6 @@ class Post(models.Model):
         items = list(self.media.all())
         return items[0] if items else None
 
-    def wants(self, platform):
-        return bool(getattr(self, f"send_to_{platform}", False))
-
 
 class PostMedia(MediaBase):
     UPLOAD_DIR = "posts"
@@ -427,64 +393,3 @@ class PostMedia(MediaBase):
     class Meta(MediaBase.Meta):
         verbose_name = "Post rasmi/videosi"
         verbose_name_plural = "Post rasmlari/videolari"
-
-
-class PostDelivery(models.Model):
-    """Postning bitta platformaga yuborilish holati."""
-
-    class Status(models.TextChoices):
-        SCHEDULED = "scheduled", "Rejalashtirilgan"
-        QUEUED = "queued", "Navbatda"
-        SENDING = "sending", "Yuborilmoqda"
-        SENT = "sent", "Yuborildi"
-        FAILED = "failed", "Xatolik"
-        SKIPPED = "skipped", "O'tkazib yuborildi"
-        DELETED = "deleted", "O'chirilgan"
-
-    post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name="deliveries")
-    platform = models.CharField("Platforma", max_length=20, choices=Platform.choices)
-    status = models.CharField("Holat", max_length=20, choices=Status.choices, default=Status.QUEUED)
-    external_ids = models.JSONField("Tashqi ID lar", default=list, blank=True)
-    external_url = models.URLField("Postga havola", max_length=500, blank=True)
-    message = models.TextField("Xato / ogohlantirish", blank=True)
-    sent_at = models.DateTimeField("Yuborilgan vaqt", null=True, blank=True)
-    updated_at = models.DateTimeField("Yangilangan", auto_now=True)
-
-    class Meta:
-        verbose_name = "Platformaga yuborish"
-        verbose_name_plural = "Platformalarga yuborish"
-        ordering = ["platform"]
-        constraints = [models.UniqueConstraint(fields=["post", "platform"], name="unique_post_platform")]
-
-    def __str__(self):
-        return f"{self.get_platform_display()}: {self.get_status_display()}"
-
-
-class SocialAccount(models.Model):
-    """OAuth orqali ulangan akkaunt (LinkedIn, Instagram). Tokenlar shu yerda saqlanadi."""
-
-    platform = models.CharField("Platforma", max_length=20, choices=Platform.choices, unique=True)
-    account_id = models.CharField("Akkaunt ID", max_length=120)
-    account_name = models.CharField("Akkaunt nomi", max_length=200, blank=True)
-    access_token = models.TextField()
-    refresh_token = models.TextField(blank=True)
-    expires_at = models.DateTimeField("Ulanish muddati", null=True, blank=True)
-    connected_at = models.DateTimeField("Ulangan vaqt", default=timezone.now)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        verbose_name = "Ulangan akkaunt"
-        verbose_name_plural = "Ijtimoiy tarmoqlarni ulash"
-
-    def __str__(self):
-        return f"{self.get_platform_display()} — {self.account_name or self.account_id}"
-
-    @property
-    def is_expired(self):
-        return bool(self.expires_at and self.expires_at <= timezone.now())
-
-    @property
-    def days_left(self):
-        if not self.expires_at:
-            return None
-        return max((self.expires_at - timezone.now()).days, 0)

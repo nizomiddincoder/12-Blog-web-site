@@ -56,7 +56,7 @@ class Command(BaseCommand):
             Testimonial.objects.create(author="Aziz Karimov", position="Alfa, direktor",
                                        text="Ish sifatli va o'z vaqtida topshirildi. Tavsiya qilaman!")
         if not Post.objects.exists():
-            Post.objects.create(title="Blogimga xush kelibsiz!", send_to_telegram=False,
+            Post.objects.create(title="Blogimga xush kelibsiz!",
                                 content="Bu birinchi namunaviy post. Admin paneldan yangi post qo'shing — "
-                                        "u saytda va Telegram kanalingizda bir vaqtda chiqadi.")
+                                        "u faqat saytda chiqadi.")
         self.stdout.write(self.style.SUCCESS("Namunaviy ma'lumotlar qo'shildi."))
